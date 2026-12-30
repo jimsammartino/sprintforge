@@ -1,0 +1,12 @@
+{
+  "name": "sprintforge",
+  "displayName": "SprintForge",
+  "description": "Git-native epics, sprints, and user stories inside Antigravity with LLM-guided planning, queued chat or background execution, configurable Git branching/worktrees, and independent validation.",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open SprintForge for this repository and initialize .backlog/",
+    "Plan a new epic in SprintForge and break it into testable user stories",
+    "Execute the next queued story in SprintForge and validate its acceptance criteria"
+  ]
+}

@@ -1,0 +1,213 @@
+---
+name: sprintforge-execute
+description: >-
+  Execute one queued SprintForge user story or drain the SprintForge execution
+  queue using the full multi-agent delivery pipeline: Feature Branch -> Planner
+  Agent <-> Verifier Agent -> Developer Agent <-> Verifier Agent -> Build Agent
+  -> Release Agent (commit, merge, push, tag, deploy) -> Story Status Update.
+---
+
+# SprintForge Queued Story Delivery Pipeline
+
+Whenever a queued User Story is processed (single story or draining a queue),
+you act as the **Pipeline Orchestrator** and MUST execute the exact stages
+below in order, waiting for each launched agent to finish before proceeding.
+
+Read `config.maxReviewIterations` from `get_board_state` (default `3`). If any
+feedback loop exceeds `maxReviewIterations` without resolving all issues, mark
+the story `blocked` (with `pipelineStage: "failed"` and a clear `blockerReason`),
+call `open_board`, and escalate to the developer.
+
+### Gemini Thinking Level Selection (Mandatory)
+
+Read `story.thinkingLevel` from the claimed/loaded User Story (defaults to
+`"high"` when absent). Map it to the matching Gemini model Thinking suffix for
+the active Gemini model family (for example `Gemini Neon`):
+
+| `story.thinkingLevel` | UI Label | Gemini `invoke_subagent` `Model` Suffix | Example (`Gemini Neon`) |
+| :--- | :--- | :--- | :--- |
+| `low` | Low | `(Low)` | `Gemini Neon (Low)` |
+| `medium` | Medium | `(Medium)` | `Gemini Neon (Medium)` |
+| `high` *(default)* | High | `(High)` | `Gemini Neon (High)` |
+| `xhigh` | Extra High | `(XHigh)` *(fallback `(High)` if the active family has no XHigh tier)* | `Gemini Neon (XHigh)` |
+
+Pass that exact `Model` value on **every `invoke_subagent` call** throughout
+Stages 2–5 (`story-planner`, `story-verifier`, `story-developer`,
+`story-builder`, `story-releaser`) because the user explicitly selected that
+Thinking level on the User Story.
+
+---
+
+## Stage 1: Claim Story & Create Feature Branch
+
+1. Claim the story:
+   - Queue mode: call `get_next_queued_story` with `claim: true`.
+   - Single story mode: call `get_board_state`, then `update_story` setting
+     `status: "in_progress"` and `pipelineStage: "git_branch"`.
+2. Call `prepare_story_git` with `requireFeatureBranch: true` so a new Git
+   feature branch named for the User Story (`story/<id>-<slug>`) is created
+   (either checked out directly or in an isolated worktree if `git_worktree` is
+   configured).
+3. Record the resulting `gitBranch` and working directory (`worktreePath` if
+   set, otherwise `workspacePath`). If branch creation fails, mark `blocked`
+   and stop.
+
+---
+
+## Stage 2: Planner Agent ↔ Verifier Agent (Plan Review Loop)
+
+1. Update story `pipelineStage: "planning"`.
+2. **Launch Planner Agent:** Call `invoke_subagent` with:
+   - `TypeName: "story-planner"`
+   - `Role: "Planner Agent"`
+   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - Prompt containing the story ID, title, description, acceptance criteria,
+     **all attached User Story artifacts** (IDs, names, kinds, and file paths),
+     working directory, and feature branch name.
+   Wait for the Planner Agent to finish.
+3. Save the plan via `save_story_plan` (writes `.backlog/plans/<id>-plan.md`
+   and sets `pipelineStage: "verifying_plan"`) and log the run via
+   `record_execution_run` (`kind: "plan"`, `actor: "story-planner"`).
+4. **Launch Verifier Agent (Plan Review Mode):** Call `invoke_subagent` with:
+   - `TypeName: "story-verifier"`
+   - `Role: "Plan Verifier Agent"`
+   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - Prompt instructing **Mode 1: Plan Review**, passing the story, **all
+     attached User Story artifacts**, plan file path (and contents), and
+     repository directory, requiring it to document any:
+     1. potential violations of the architecture, coding standards, or other
+        markdown documentation;
+     2. potential oversights or code issues that could be introduced by the
+        plan;
+     3. misinterpretation of the User Story and its goals.
+   Wait for the Verifier Agent to finish.
+5. Record the review via `record_execution_run` (`kind: "verify_plan"`,
+   `actor: "story-verifier"`, `iteration`, `issues`, `status: "passed"|"failed"`).
+6. **Loop Condition:**
+   - If **any issues were identified** (`VERDICT: ISSUES_FOUND`): send the
+     exact documented issues back to the **same Planner Agent** via
+     `send_message` (using its `conversationId`), wait for the revised plan,
+     save it with `save_story_plan`, and launch a fresh `story-verifier` to
+     re-review. Repeat until `VERDICT: APPROVED` (or `maxReviewIterations`).
+   - Once `VERDICT: APPROVED`, proceed to Stage 3.
+
+---
+
+## Stage 3: Developer Agent ↔ Verifier Agent (Code Review Loop)
+
+1. Update story `pipelineStage: "developing"`.
+2. **Launch Developer Agent:** Call `invoke_subagent` with:
+   - `TypeName: "story-developer"`
+   - `Role: "Developer Agent"`
+   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - Prompt containing the approved execution plan path & text, the User Story,
+     **all attached User Story artifacts**, the exact working directory
+     (`worktreePath` or `workspacePath`), and the feature branch name.
+   Wait for the Developer Agent to finish.
+3. Record the run via `record_execution_run` (`kind: "implement"`,
+   `actor: "story-developer"`, `nextPipelineStage: "verifying_code"`,
+   `nextStoryStatus: "validating"`).
+4. **Launch Verifier Agent (Code Review Mode):** Call `invoke_subagent` with:
+   - `TypeName: "story-verifier"`
+   - `Role: "Code Verifier Agent"`
+   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - Prompt instructing **Mode 2: Code Review**, passing the story,
+     acceptance criteria, **all attached User Story artifacts**, approved plan,
+     base branch, feature branch, and working directory, requiring it to
+     document any:
+     1. potential bugs;
+     2. violations of architecture, coding standards, or other markdown
+        documentation;
+     3. inconsistencies with what the User Story actually asked to be
+        delivered;
+     4. changes beyond the scope of what the User Story called for.
+   Wait for the Verifier Agent to finish.
+5. Record the code review via `record_execution_run` (`kind: "verify_code"`,
+   `actor: "story-verifier"`, `iteration`, `issues`, `criterionVerdicts`,
+   `status: "passed"|"failed"`).
+6. **Loop Condition:**
+   - If **any issues were identified** (`VERDICT: ISSUES_FOUND`): send the
+     exact documented issues back to the **same Developer Agent** via
+     `send_message`, wait for fixes, record the fix run, and launch a fresh
+     `story-verifier` to re-review. Repeat until `VERDICT: APPROVED` (or
+     `maxReviewIterations`).
+   - Once `VERDICT: APPROVED`, proceed to Stage 4.
+
+---
+
+## Stage 4: Build Agent ↔ Developer Agent (Build Gate Loop)
+
+1. Update story `pipelineStage: "building"`.
+2. **Launch Build Agent:** Call `invoke_subagent` with:
+   - `TypeName: "story-builder"`
+   - `Role: "Build Agent"`
+   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - Prompt containing the working directory, feature branch, project
+     `buildCommand` & `testCommand`, and story `validationCommands`.
+   Wait for the Build Agent to finish.
+   *(You may also run `run_validation_checks` with `kind: "build"` so exact
+   stdout/stderr/exit codes are captured in `.backlog/runs/`.)*
+3. Record the build run via `record_execution_run` (`kind: "build"`,
+   `actor: "story-builder"`, `iteration`, `issues`, `status: "passed"|"failed"`).
+4. **Loop Condition:**
+   - If **any build errors or failures were identified** (`VERDICT: ISSUES_FOUND`):
+     send the exact documented build errors back to the **same Developer Agent**
+     via `send_message`, wait for fixes, and re-run **Code Verification** (if
+     code changed materially) and **Build Agent** until `VERDICT: PASSED` (or
+     `maxReviewIterations`).
+   - Once `VERDICT: PASSED`, proceed to Stage 5.
+
+---
+
+## Stage 5: Release Agent (Commit, Merge, Push, Tag, Deploy)
+
+1. Update story `pipelineStage: "releasing"`.
+2. **Launch Release Agent:** Call `invoke_subagent` with:
+   - `TypeName: "story-releaser"`
+   - `Role: "Release Agent"`
+   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - Prompt providing the story ID, title, feature branch, `worktreePath` (if
+     any), primary `workspacePath`, `defaultBaseBranch`, `versionFile`,
+     `tagPrefix`, and `deployCommand`, instructing it to:
+     - **First check for `DEPLOY.md`** in the repository root: if present (or
+       if `deployCommand` directs following a runbook), follow `DEPLOY.md`
+       verbatim (version lockstep, patch notes, stage-by-name & LFS Git rules,
+       exports/verifications, distribution, server deployment, and post-deploy
+       checklist offers) while merging the story's feature branch cleanly into
+       the base branch.
+     - Otherwise, perform standard commit, merge, push, version tag, and
+       `deployCommand` deployment.
+     - Report the structured `DEPLOYMENT_OUTCOME: SUCCEEDED|FAILED`, `VERSION`,
+       `TAG`, `COMMIT`, `POST_DEPLOY_OFFERS`, and `DETAILS`.
+   Wait for the Release Agent to finish.
+   *(Only use the helper MCP tool `release_story_git` for simple repos without
+   a custom `DEPLOY.md` runbook, since `release_story_git` uses `git add -A`
+   and standard 3-part semver.)*
+
+---
+
+## Stage 6: Update Story Status & Refresh Board
+
+1. Record the release run via `record_execution_run` (`kind: "release"`,
+   `actor: "story-releaser"`) and update the story via `update_story`:
+   - If **deployment succeeded**:
+     - `status: "done"`
+     - `pipelineStage: "released"`
+     - `deploymentStatus: "succeeded"`
+     - `releaseVersion`, `releaseTag`, `releaseCommit`
+     - `blockerReason: null`
+   - If **deployment or release failed**:
+     - `status: "blocked"`
+     - `pipelineStage: "failed"`
+     - `deploymentStatus: "failed"`
+     - `blockerReason`: exact step and error reported by the Release Agent
+2. Call `open_board` so the SprintForge UI updates immediately.
+3. In your final response to the user, include any `POST_DEPLOY_OFFERS`
+   returned by the Release Agent (for example, offering to run a post-deploy
+   test suite without auto-running it when `DEPLOY.md` specifies asking first).
+
+## Queue Mode
+
+When processing the full execution queue sequentially:
+- Repeat Stages 1–6 for each queued story until the queue is empty.
+- Stop and report clearly if any story ends up `blocked`.

@@ -1,0 +1,19 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Logs & local archives
+npm-debug.log*
+*.log
+*.zip
+
+# Environment & secrets
+.env
+.env.*
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

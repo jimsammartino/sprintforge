@@ -1,0 +1,53 @@
+---
+name: sprintforge-plan
+description: >-
+  Plan and refine Git-native epics, sprints, and user stories in SprintForge
+  with codebase-aware LLM guidance and objective, testable acceptance criteria.
+  Use when breaking an epic into stories, scoping a sprint, or refining a draft
+  story so it is ready to queue and execute.
+---
+
+# SprintForge Planning Workflow
+
+Use this workflow to guide a developer from high-level ideas to crisp,
+queued, testable User Stories stored in `.backlog/`.
+
+## Step 1: Inspect Workspace & Codebase Context
+
+1. Call `get_board_state` (or `init_or_select_workspace` if `.backlog/` is not
+   initialized yet) to inspect existing epics, sprints, stories, and project
+   settings (`gitStrategy`, `buildCommand`, `testCommand`).
+2. Read the relevant files, architecture docs, or existing tests in the target
+   repository so your proposed stories match real file paths and conventions.
+
+## Step 2: Clarify Ambiguities
+
+- If key scope, UX, API, or trade-off decisions are ambiguous, ask the
+  developer concise, concrete clarifying questions before writing stories.
+- Do not invent unspecified product requirements.
+
+## Step 3: Author Structured Epics, Sprints, and Stories
+
+- **Epics (`create_epic` / `update_epic`):** Capture the vision, user value,
+  and 2–5 measurable goals.
+- **Sprints (`create_sprint` / `update_sprint`):** Set a clear sprint goal and
+  optional `gitStrategy` override (`current_branch`, `feature_branch`, or
+  `git_worktree`).
+- **User Stories (`create_story` / `update_story`):**
+  - Keep each story small enough to implement and validate in one focused run.
+  - Write a concrete description with scope boundaries (what is in and out).
+  - Always include **objective, testable `acceptanceCriteria`** (each item
+    should be verifiable from code, tests, or behavior).
+  - Add story-specific `validationCommands` if the story needs checks beyond
+    the project's default `buildCommand` / `testCommand`.
+  - Attach reference artifacts (wireframes, process diagrams, specifications,
+    sample data, emails) via `add_story_artifact`, or launch
+    `story-artifact-generator` to generate a Process Diagram or UI Wireframe
+    and attach it to the story.
+  - Set `status: "ready"` once refined, or call `queue_story` if the user wants
+    it queued immediately.
+
+## Step 4: Refresh the Board
+
+Call `open_board` when done so the SprintForge side pane reflects all newly
+created or refined epics, sprints, and stories.

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "sprintforge": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/bin/sprintforge-server.mjs",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

@@ -1,0 +1,613 @@
+import React, { useState } from 'react';
+import type { Epic, GitStrategy, Priority, ProjectConfig, Sprint, StoryStatus, ThinkingLevel } from '../../../src/types';
+
+export const WorkspaceModal: React.FC<{
+  initialPath?: string;
+  onClose: () => void;
+  onSubmit: (args: {
+    workspacePath: string;
+    projectName?: string;
+    gitStrategy: GitStrategy;
+    buildCommand: string;
+    testCommand: string;
+  }) => Promise<void>;
+}> = ({ initialPath, onClose, onSubmit }) => {
+  const [workspacePath, setWorkspacePath] = useState(initialPath ?? '');
+  const [projectName, setProjectName] = useState('');
+  const [gitStrategy, setGitStrategy] = useState<GitStrategy>('feature_branch');
+  const [buildCommand, setBuildCommand] = useState('');
+  const [testCommand, setTestCommand] = useState('');
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="sf-modal-head">
+          <strong>Open / Initialize Repository (.backlog/)</strong>
+          <button className="sf-btn ghost sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="sf-modal-body">
+          <div className="sf-field">
+            <label className="sf-label">Repository Path</label>
+            <input
+              className="sf-input"
+              value={workspacePath}
+              onChange={(e) => setWorkspacePath(e.target.value)}
+              placeholder="e.g. C:\Users\you\source\repos\my-project"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Project Name (optional)</label>
+            <input
+              className="sf-input"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              placeholder="Defaults to folder name"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Default Git Branching Strategy</label>
+            <select
+              className="sf-select"
+              value={gitStrategy}
+              onChange={(e) => setGitStrategy(e.target.value as GitStrategy)}
+            >
+              <option value="current_branch">Current branch (work in place)</option>
+              <option value="feature_branch">Feature branch (story/&lt;id&gt;-&lt;slug&gt;)</option>
+              <option value="git_worktree">Isolated Git worktree (best for background runs)</option>
+            </select>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Default Build Command (optional)</label>
+            <input
+              className="sf-input"
+              value={buildCommand}
+              onChange={(e) => setBuildCommand(e.target.value)}
+              placeholder="e.g. npm run build  or  dotnet build"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Default Test Command (optional)</label>
+            <input
+              className="sf-input"
+              value={testCommand}
+              onChange={(e) => setTestCommand(e.target.value)}
+              placeholder="e.g. npm test  or  dotnet test"
+            />
+          </div>
+        </div>
+        <div className="sf-modal-foot">
+          <span className="sf-muted">Creates/reads Git-tracked .backlog/ files.</span>
+          <div className="sf-row">
+            <button className="sf-btn sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="sf-btn primary sm"
+              disabled={!workspacePath.trim()}
+              onClick={() =>
+                onSubmit({
+                  workspacePath: workspacePath.trim(),
+                  projectName: projectName.trim() || undefined,
+                  gitStrategy,
+                  buildCommand: buildCommand.trim(),
+                  testCommand: testCommand.trim(),
+                })
+              }
+            >
+              Open &amp; Init
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const SettingsModal: React.FC<{
+  config: ProjectConfig;
+  onClose: () => void;
+  onSave: (patch: {
+    projectName: string;
+    gitStrategy: GitStrategy;
+    defaultBaseBranch: string;
+    buildCommand: string;
+    testCommand: string;
+    deployCommand: string;
+    versionFile: string;
+    tagPrefix: string;
+    maxReviewIterations: number;
+    dailyProgressReportRecipients: string[];
+  }) => Promise<void>;
+}> = ({ config, onClose, onSave }) => {
+  const [projectName, setProjectName] = useState(config.projectName);
+  const [gitStrategy, setGitStrategy] = useState<GitStrategy>(config.gitStrategy);
+  const [defaultBaseBranch, setDefaultBaseBranch] = useState(config.defaultBaseBranch ?? 'main');
+  const [buildCommand, setBuildCommand] = useState(config.buildCommand);
+  const [testCommand, setTestCommand] = useState(config.testCommand);
+  const [deployCommand, setDeployCommand] = useState(config.deployCommand ?? '');
+  const [versionFile, setVersionFile] = useState(config.versionFile ?? '');
+  const [tagPrefix, setTagPrefix] = useState(config.tagPrefix ?? 'v');
+  const [maxReviewIterations, setMaxReviewIterations] = useState(String(config.maxReviewIterations ?? 3));
+  const [dailyRecipientsText, setDailyRecipientsText] = useState(
+    (config.dailyProgressReportRecipients ?? []).join('\n')
+  );
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="sf-modal-head">
+          <strong>Project &amp; Pipeline Settings (.backlog/config.json)</strong>
+          <button className="sf-btn ghost sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="sf-modal-body">
+          <div className="sf-field">
+            <label className="sf-label">Project Name</label>
+            <input className="sf-input" value={projectName} onChange={(e) => setProjectName(e.target.value)} />
+          </div>
+          <div className="sf-grid-2">
+            <div className="sf-field">
+              <label className="sf-label">Git Strategy</label>
+              <select
+                className="sf-select"
+                value={gitStrategy}
+                onChange={(e) => setGitStrategy(e.target.value as GitStrategy)}
+              >
+                <option value="feature_branch">feature_branch — story/&lt;id&gt;-&lt;slug&gt;</option>
+                <option value="git_worktree">git_worktree — Isolated worktree</option>
+                <option value="current_branch">current_branch (upgraded to feature branch in queue)</option>
+              </select>
+            </div>
+            <div className="sf-field">
+              <label className="sf-label">Base Branch (Merge Target)</label>
+              <input
+                className="sf-input"
+                value={defaultBaseBranch}
+                onChange={(e) => setDefaultBaseBranch(e.target.value)}
+                placeholder="main"
+              />
+            </div>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Build Command (Build Agent)</label>
+            <input
+              className="sf-input"
+              value={buildCommand}
+              onChange={(e) => setBuildCommand(e.target.value)}
+              placeholder="e.g. dotnet build  or  npm run build"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Test Command (Build Agent)</label>
+            <input
+              className="sf-input"
+              value={testCommand}
+              onChange={(e) => setTestCommand(e.target.value)}
+              placeholder="e.g. dotnet test  or  npm test"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Deploy Command or Runbook Directive (Release Agent)</label>
+            <input
+              className="sf-input"
+              value={deployCommand}
+              onChange={(e) => setDeployCommand(e.target.value)}
+              placeholder="e.g. Follow DEPLOY.md (Windows + Oracle lobby)  or  npm run deploy"
+            />
+          </div>
+          <div className="sf-grid-2">
+            <div className="sf-field">
+              <label className="sf-label">Version File (optional)</label>
+              <input
+                className="sf-input"
+                value={versionFile}
+                onChange={(e) => setVersionFile(e.target.value)}
+                placeholder="e.g. VERSION.txt or package.json"
+              />
+            </div>
+            <div className="sf-field">
+              <label className="sf-label">Tag Prefix &amp; Max Retries</label>
+              <div className="sf-row">
+                <input
+                  className="sf-input"
+                  style={{ width: 70 }}
+                  value={tagPrefix}
+                  onChange={(e) => setTagPrefix(e.target.value)}
+                  placeholder="v"
+                />
+                <input
+                  className="sf-input"
+                  style={{ width: 80 }}
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={maxReviewIterations}
+                  onChange={(e) => setMaxReviewIterations(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Daily Progress Report Recipients (one per line)</label>
+            <textarea
+              className="sf-textarea"
+              rows={3}
+              value={dailyRecipientsText}
+              onChange={(e) => setDailyRecipientsText(e.target.value)}
+              placeholder="alice@example.com&#10;bob@example.com"
+            />
+          </div>
+        </div>
+        <div className="sf-modal-foot">
+          <div />
+          <div className="sf-row">
+            <button className="sf-btn sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="sf-btn primary sm"
+              onClick={() =>
+                onSave({
+                  projectName: projectName.trim() || config.projectName,
+                  gitStrategy,
+                  defaultBaseBranch: defaultBaseBranch.trim() || 'main',
+                  buildCommand: buildCommand.trim(),
+                  testCommand: testCommand.trim(),
+                  deployCommand: deployCommand.trim(),
+                  versionFile: versionFile.trim(),
+                  tagPrefix: tagPrefix.trim() || 'v',
+                  maxReviewIterations: Math.max(1, Math.min(10, Number.parseInt(maxReviewIterations, 10) || 3)),
+                  dailyProgressReportRecipients: dailyRecipientsText
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter(Boolean),
+                })
+              }
+            >
+              Save Settings
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const CreateEpicModal: React.FC<{
+  onClose: () => void;
+  onCreate: (args: { title: string; description: string; priority: Priority; goals: string[] }) => Promise<void>;
+}> = ({ onClose, onCreate }) => {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [priority, setPriority] = useState<Priority>('medium');
+  const [goalsText, setGoalsText] = useState('');
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="sf-modal-head">
+          <strong>New Epic</strong>
+          <button className="sf-btn ghost sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="sf-modal-body">
+          <div className="sf-field">
+            <label className="sf-label">Epic Title</label>
+            <input
+              className="sf-input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Multiplayer Lobby & Matchmaking"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Priority</label>
+            <select className="sf-select" value={priority} onChange={(e) => setPriority(e.target.value as Priority)}>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="critical">critical</option>
+            </select>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Description</label>
+            <textarea
+              className="sf-textarea"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="High-level vision, user value, and constraints..."
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Goals (one per line)</label>
+            <textarea
+              className="sf-textarea"
+              rows={3}
+              value={goalsText}
+              onChange={(e) => setGoalsText(e.target.value)}
+              placeholder="Goal 1&#10;Goal 2"
+            />
+          </div>
+        </div>
+        <div className="sf-modal-foot">
+          <div />
+          <div className="sf-row">
+            <button className="sf-btn sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="sf-btn primary sm"
+              disabled={!title.trim()}
+              onClick={() =>
+                onCreate({
+                  title: title.trim(),
+                  description: description.trim(),
+                  priority,
+                  goals: goalsText
+                    .split(/\r?\n/)
+                    .map((g) => g.trim())
+                    .filter(Boolean),
+                })
+              }
+            >
+              Create Epic
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const CreateSprintModal: React.FC<{
+  onClose: () => void;
+  onCreate: (args: {
+    name: string;
+    goal: string;
+    gitStrategy?: GitStrategy;
+    startDate?: string;
+    endDate?: string;
+  }) => Promise<void>;
+}> = ({ onClose, onCreate }) => {
+  const [name, setName] = useState('');
+  const [goal, setGoal] = useState('');
+  const [gitStrategy, setGitStrategy] = useState<string>('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="sf-modal-head">
+          <strong>New Sprint</strong>
+          <button className="sf-btn ghost sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="sf-modal-body">
+          <div className="sf-field">
+            <label className="sf-label">Sprint Name</label>
+            <input
+              className="sf-input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Sprint 1 — Core Mechanics"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Sprint Goal</label>
+            <textarea
+              className="sf-textarea"
+              rows={2}
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+              placeholder="What should be shippable and validated at sprint end?"
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Git Strategy Override (optional)</label>
+            <select className="sf-select" value={gitStrategy} onChange={(e) => setGitStrategy(e.target.value)}>
+              <option value="">Inherit from Project Settings</option>
+              <option value="current_branch">current_branch</option>
+              <option value="feature_branch">feature_branch</option>
+              <option value="git_worktree">git_worktree</option>
+            </select>
+          </div>
+          <div className="sf-grid-2">
+            <div className="sf-field">
+              <label className="sf-label">Start Date</label>
+              <input className="sf-input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            </div>
+            <div className="sf-field">
+              <label className="sf-label">End Date</label>
+              <input className="sf-input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            </div>
+          </div>
+        </div>
+        <div className="sf-modal-foot">
+          <div />
+          <div className="sf-row">
+            <button className="sf-btn sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="sf-btn primary sm"
+              disabled={!name.trim()}
+              onClick={() =>
+                onCreate({
+                  name: name.trim(),
+                  goal: goal.trim(),
+                  gitStrategy: gitStrategy ? (gitStrategy as GitStrategy) : undefined,
+                  startDate: startDate || undefined,
+                  endDate: endDate || undefined,
+                })
+              }
+            >
+              Create Sprint
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const CreateStoryModal: React.FC<{
+  epics: Epic[];
+  sprints: Sprint[];
+  defaultEpicId?: string;
+  defaultSprintId?: string;
+  onClose: () => void;
+  onCreate: (args: {
+    title: string;
+    description: string;
+    epicId?: string;
+    sprintId?: string;
+    status: StoryStatus;
+    priority: Priority;
+    thinkingLevel: ThinkingLevel;
+    acceptanceCriteria: string[];
+  }) => Promise<void>;
+}> = ({ epics, sprints, defaultEpicId, defaultSprintId, onClose, onCreate }) => {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [epicId, setEpicId] = useState(defaultEpicId ?? '');
+  const [sprintId, setSprintId] = useState(defaultSprintId ?? '');
+  const [status, setStatus] = useState<StoryStatus>('draft');
+  const [priority, setPriority] = useState<Priority>('medium');
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>('high');
+  const [criteriaText, setCriteriaText] = useState('');
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="sf-modal-head">
+          <strong>New User Story</strong>
+          <button className="sf-btn ghost sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="sf-modal-body">
+          <div className="sf-field">
+            <label className="sf-label">Story Title</label>
+            <input
+              className="sf-input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Add keyboard shortcut for toggling HUD"
+            />
+          </div>
+          <div className="sf-grid-2">
+            <div className="sf-field">
+              <label className="sf-label">Epic</label>
+              <select className="sf-select" value={epicId} onChange={(e) => setEpicId(e.target.value)}>
+                <option value="">(None)</option>
+                {epics.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.id}: {ep.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sf-field">
+              <label className="sf-label">Sprint</label>
+              <select className="sf-select" value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
+                <option value="">(Backlog)</option>
+                {sprints.map((sp) => (
+                  <option key={sp.id} value={sp.id}>
+                    {sp.id}: {sp.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="sf-grid-2">
+            <div className="sf-field">
+              <label className="sf-label">Initial Status</label>
+              <select className="sf-select" value={status} onChange={(e) => setStatus(e.target.value as StoryStatus)}>
+                <option value="draft">draft</option>
+                <option value="ready">ready</option>
+                <option value="queued">queued</option>
+              </select>
+            </div>
+            <div className="sf-field">
+              <label className="sf-label">Priority</label>
+              <select className="sf-select" value={priority} onChange={(e) => setPriority(e.target.value as Priority)}>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="critical">critical</option>
+              </select>
+            </div>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Thinking Level (Gemini)</label>
+            <select
+              className="sf-select"
+              value={thinkingLevel}
+              onChange={(e) => setThinkingLevel(e.target.value as ThinkingLevel)}
+            >
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High (Default)</option>
+              <option value="xhigh">Extra High</option>
+            </select>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Description</label>
+            <textarea
+              className="sf-textarea"
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="User story context and implementation scope..."
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Acceptance Criteria (one per line)</label>
+            <textarea
+              className="sf-textarea"
+              rows={3}
+              value={criteriaText}
+              onChange={(e) => setCriteriaText(e.target.value)}
+              placeholder="Criterion 1&#10;Criterion 2"
+            />
+          </div>
+        </div>
+        <div className="sf-modal-foot">
+          <div />
+          <div className="sf-row">
+            <button className="sf-btn sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="sf-btn primary sm"
+              disabled={!title.trim()}
+              onClick={() =>
+                onCreate({
+                  title: title.trim(),
+                  description: description.trim(),
+                  epicId: epicId || undefined,
+                  sprintId: sprintId || undefined,
+                  status,
+                  priority,
+                  thinkingLevel,
+                  acceptanceCriteria: criteriaText
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter(Boolean),
+                })
+              }
+            >
+              Create Story
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
