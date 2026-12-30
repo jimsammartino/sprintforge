@@ -1,5 +1,426 @@
 import React, { useState } from 'react';
-import type { Epic, GitStrategy, Priority, ProjectConfig, Sprint, StoryStatus, ThinkingLevel } from '../../../src/types';
+import type {
+  Epic,
+  GitStrategy,
+  Priority,
+  ProjectConfig,
+  Sprint,
+  StoryStatus,
+  ThinkingLevel,
+  WorkspaceEntry,
+} from '../../../src/types';
+
+export const ManageReposModal: React.FC<{
+  workspaces: WorkspaceEntry[];
+  activeWorkspacePath?: string;
+  initialMode?: 'list' | 'add';
+  busy?: boolean;
+  onClose: () => void;
+  onSelectRepo: (workspacePath: string) => Promise<void>;
+  onAddRepo: (args: {
+    workspacePath: string;
+    projectName?: string;
+    gitStrategy: GitStrategy;
+    defaultBaseBranch?: string;
+    buildCommand: string;
+    testCommand: string;
+    deployCommand: string;
+  }) => Promise<boolean>;
+  onEditRepo: (args: {
+    originalPath: string;
+    workspacePath: string;
+    name: string;
+    initIfMissing: boolean;
+  }) => Promise<boolean>;
+  onRemoveRepo: (workspacePath: string) => Promise<boolean>;
+  onOpenSettings: (workspacePath: string) => Promise<void>;
+}> = ({
+  workspaces,
+  activeWorkspacePath,
+  initialMode = 'list',
+  busy = false,
+  onClose,
+  onSelectRepo,
+  onAddRepo,
+  onEditRepo,
+  onRemoveRepo,
+  onOpenSettings,
+}) => {
+  const [mode, setMode] = useState<'list' | 'add' | 'edit'>(initialMode);
+  const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
+
+  // Add Repo form state
+  const [addPath, setAddPath] = useState('');
+  const [addProjectName, setAddProjectName] = useState('');
+  const [addGitStrategy, setAddGitStrategy] = useState<GitStrategy>('feature_branch');
+  const [addBaseBranch, setAddBaseBranch] = useState('');
+  const [addBuildCommand, setAddBuildCommand] = useState('');
+  const [addTestCommand, setAddTestCommand] = useState('');
+  const [addDeployCommand, setAddDeployCommand] = useState('');
+
+  // Edit Repo form state
+  const [editingRepo, setEditingRepo] = useState<WorkspaceEntry | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPath, setEditPath] = useState('');
+  const [editInitIfMissing, setEditInitIfMissing] = useState(true);
+
+  const isSamePath = (a?: string, b?: string) =>
+    Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+
+  const openAddForm = () => {
+    setConfirmRemovePath(null);
+    setAddPath('');
+    setAddProjectName('');
+    setAddGitStrategy('feature_branch');
+    setAddBaseBranch('');
+    setAddBuildCommand('');
+    setAddTestCommand('');
+    setAddDeployCommand('');
+    setMode('add');
+  };
+
+  const openEditForm = (repo: WorkspaceEntry) => {
+    setConfirmRemovePath(null);
+    setEditingRepo(repo);
+    setEditName(repo.name);
+    setEditPath(repo.path);
+    setEditInitIfMissing(true);
+    setMode('edit');
+  };
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal wide" onClick={(e) => e.stopPropagation()}>
+        {mode === 'list' && (
+          <>
+            <div className="sf-modal-head">
+              <div className="sf-row">
+                <strong>Manage Repositories</strong>
+                <span className="sf-count">{workspaces.length}</span>
+              </div>
+              <div className="sf-row">
+                <button className="sf-btn primary sm" disabled={busy} onClick={openAddForm}>
+                  + Add Repo
+                </button>
+                <button className="sf-btn ghost sm" onClick={onClose}>
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div className="sf-modal-body">
+              {workspaces.length === 0 ? (
+                <div className="sf-empty">
+                  <p style={{ margin: '0 0 10px' }}>No repositories added to SprintForge yet.</p>
+                  <button className="sf-btn primary sm" disabled={busy} onClick={openAddForm}>
+                    + Add Your First Repo
+                  </button>
+                </div>
+              ) : (
+                <div className="sf-repo-list">
+                  {workspaces.map((repo) => {
+                    const active = isSamePath(repo.path, activeWorkspacePath);
+                    const missing = repo.exists === false;
+                    const confirming = isSamePath(confirmRemovePath ?? undefined, repo.path);
+                    return (
+                      <div key={repo.path} className={`sf-repo-item ${active ? 'active' : ''}`}>
+                        <div className="sf-repo-item-head">
+                          <div className="sf-repo-info">
+                            <div className="sf-repo-name-row">
+                              <span className="sf-repo-name">{repo.name}</span>
+                              {active && <span className="sf-pill info">Active</span>}
+                              {missing ? (
+                                <span className="sf-pill danger">Path missing</span>
+                              ) : repo.initialized === false ? (
+                                <span className="sf-pill warning">Not initialized</span>
+                              ) : (
+                                <span className="sf-pill success">.backlog ready</span>
+                              )}
+                            </div>
+                            <span className="sf-repo-path">{repo.path}</span>
+                          </div>
+                          <div className="sf-repo-actions">
+                            {!active && !missing && (
+                              <button
+                                className="sf-btn sm"
+                                disabled={busy}
+                                onClick={async () => {
+                                  await onSelectRepo(repo.path);
+                                  onClose();
+                                }}
+                              >
+                                Switch
+                              </button>
+                            )}
+                            {repo.initialized && (
+                              <button
+                                className="sf-btn sm"
+                                disabled={busy}
+                                title="Open full project settings (.backlog/config.json)"
+                                onClick={() => void onOpenSettings(repo.path)}
+                              >
+                                ⚙ Settings
+                              </button>
+                            )}
+                            <button className="sf-btn sm" disabled={busy} onClick={() => openEditForm(repo)}>
+                              Edit
+                            </button>
+                            <button
+                              className="sf-btn danger sm"
+                              disabled={busy}
+                              onClick={() => setConfirmRemovePath(confirming ? null : repo.path)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                        {confirming && (
+                          <div className="sf-repo-confirm">
+                            <span>Remove &ldquo;{repo.name}&rdquo; from SprintForge? (.backlog/ files stay on disk.)</span>
+                            <div className="sf-row">
+                              <button
+                                className="sf-btn sm"
+                                disabled={busy}
+                                onClick={() => setConfirmRemovePath(null)}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                className="sf-btn danger sm"
+                                disabled={busy}
+                                onClick={async () => {
+                                  const ok = await onRemoveRepo(repo.path);
+                                  if (ok) setConfirmRemovePath(null);
+                                }}
+                              >
+                                Confirm Remove
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="sf-modal-foot">
+              <span className="sf-muted">Removing a repo only unregisters it; .backlog/ files remain untouched.</span>
+              <button className="sf-btn sm" onClick={onClose}>
+                Done
+              </button>
+            </div>
+          </>
+        )}
+
+        {mode === 'add' && (
+          <>
+            <div className="sf-modal-head">
+              <div className="sf-row">
+                {workspaces.length > 0 && (
+                  <button className="sf-btn ghost sm" disabled={busy} onClick={() => setMode('list')}>
+                    ← Back
+                  </button>
+                )}
+                <strong>Add Repository (.backlog/)</strong>
+              </div>
+              <button className="sf-btn ghost sm" onClick={onClose}>
+                ✕
+              </button>
+            </div>
+            <div className="sf-modal-body">
+              <div className="sf-field">
+                <label className="sf-label">Repository Path</label>
+                <input
+                  className="sf-input"
+                  value={addPath}
+                  onChange={(e) => setAddPath(e.target.value)}
+                  placeholder="e.g. C:\Users\you\source\repos\my-project"
+                />
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Project / Display Name (optional)</label>
+                <input
+                  className="sf-input"
+                  value={addProjectName}
+                  onChange={(e) => setAddProjectName(e.target.value)}
+                  placeholder="Defaults to folder name"
+                />
+              </div>
+              <div className="sf-grid-2">
+                <div className="sf-field">
+                  <label className="sf-label">Default Git Branching Strategy</label>
+                  <select
+                    className="sf-select"
+                    value={addGitStrategy}
+                    onChange={(e) => setAddGitStrategy(e.target.value as GitStrategy)}
+                  >
+                    <option value="feature_branch">Feature branch (story/&lt;id&gt;-&lt;slug&gt;)</option>
+                    <option value="git_worktree">Isolated Git worktree (best for background runs)</option>
+                    <option value="current_branch">Current branch (work in place)</option>
+                  </select>
+                </div>
+                <div className="sf-field">
+                  <label className="sf-label">Base Branch (optional)</label>
+                  <input
+                    className="sf-input"
+                    value={addBaseBranch}
+                    onChange={(e) => setAddBaseBranch(e.target.value)}
+                    placeholder="Defaults to current branch or main"
+                  />
+                </div>
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Default Build Command (optional)</label>
+                <input
+                  className="sf-input"
+                  value={addBuildCommand}
+                  onChange={(e) => setAddBuildCommand(e.target.value)}
+                  placeholder="e.g. npm run build  or  dotnet build"
+                />
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Default Test Command (optional)</label>
+                <input
+                  className="sf-input"
+                  value={addTestCommand}
+                  onChange={(e) => setAddTestCommand(e.target.value)}
+                  placeholder="e.g. npm test  or  dotnet test"
+                />
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Default Deploy Command (optional)</label>
+                <input
+                  className="sf-input"
+                  value={addDeployCommand}
+                  onChange={(e) => setAddDeployCommand(e.target.value)}
+                  placeholder="e.g. npm run deploy  or  Follow DEPLOY.md"
+                />
+              </div>
+            </div>
+            <div className="sf-modal-foot">
+              <span className="sf-muted">Initializes Git-tracked .backlog/ files if not already present.</span>
+              <div className="sf-row">
+                <button
+                  className="sf-btn sm"
+                  disabled={busy}
+                  onClick={() => (workspaces.length > 0 ? setMode('list') : onClose())}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="sf-btn primary sm"
+                  disabled={busy || !addPath.trim()}
+                  onClick={async () => {
+                    const ok = await onAddRepo({
+                      workspacePath: addPath.trim(),
+                      projectName: addProjectName.trim() || undefined,
+                      gitStrategy: addGitStrategy,
+                      defaultBaseBranch: addBaseBranch.trim() || undefined,
+                      buildCommand: addBuildCommand.trim(),
+                      testCommand: addTestCommand.trim(),
+                      deployCommand: addDeployCommand.trim(),
+                    });
+                    if (ok) {
+                      onClose();
+                    }
+                  }}
+                >
+                  Add &amp; Initialize Repo
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {mode === 'edit' && editingRepo && (
+          <>
+            <div className="sf-modal-head">
+              <div className="sf-row">
+                <button className="sf-btn ghost sm" disabled={busy} onClick={() => setMode('list')}>
+                  ← Back
+                </button>
+                <strong>Edit Repository</strong>
+              </div>
+              <button className="sf-btn ghost sm" onClick={onClose}>
+                ✕
+              </button>
+            </div>
+            <div className="sf-modal-body">
+              <div className="sf-field">
+                <label className="sf-label">Display Name (Project Name)</label>
+                <input
+                  className="sf-input"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Project display name"
+                />
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Repository Path</label>
+                <input
+                  className="sf-input"
+                  value={editPath}
+                  onChange={(e) => setEditPath(e.target.value)}
+                  placeholder="e.g. C:\Users\you\source\repos\my-project"
+                />
+              </div>
+              <div className="sf-field">
+                <label className="sf-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={editInitIfMissing}
+                    onChange={(e) => setEditInitIfMissing(e.target.checked)}
+                  />
+                  <span>Initialize .backlog/ files automatically if missing at this path</span>
+                </label>
+              </div>
+              {editingRepo.initialized && (
+                <div className="sf-settings-callout">
+                  <span className="sf-muted">
+                    Want to edit Git strategy, base branch, build/test/deploy commands, or report recipients?
+                  </span>
+                  <button
+                    className="sf-btn sm"
+                    disabled={busy}
+                    onClick={() => void onOpenSettings(editingRepo.path)}
+                  >
+                    ⚙ Full Project Settings
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="sf-modal-foot">
+              <span className="sf-muted">Updates registry entry and syncs .backlog/config.json projectName.</span>
+              <div className="sf-row">
+                <button className="sf-btn sm" disabled={busy} onClick={() => setMode('list')}>
+                  Cancel
+                </button>
+                <button
+                  className="sf-btn primary sm"
+                  disabled={busy || !editName.trim() || !editPath.trim()}
+                  onClick={async () => {
+                    const ok = await onEditRepo({
+                      originalPath: editingRepo.path,
+                      workspacePath: editPath.trim(),
+                      name: editName.trim(),
+                      initIfMissing: editInitIfMissing,
+                    });
+                    if (ok) {
+                      setEditingRepo(null);
+                      setMode('list');
+                    }
+                  }}
+                >
+                  Save Changes
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
 
 export const WorkspaceModal: React.FC<{
   initialPath?: string;

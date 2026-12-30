@@ -721,3 +721,125 @@ button, select, input, textarea {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Multi-Repo Controls & Manage Repos Modal */
+.sf-repo-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sf-repo-select {
+  min-width: 150px;
+  max-width: 240px;
+}
+
+.sf-modal.wide {
+  width: min(620px, 100%);
+}
+
+.sf-repo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sf-repo-item {
+  background: var(--sf-bg);
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sf-repo-item.active {
+  border-color: var(--sf-accent);
+  background: var(--sf-bg-3);
+}
+
+.sf-repo-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sf-repo-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sf-repo-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sf-repo-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--sf-text);
+}
+
+.sf-repo-path {
+  font-family: var(--sf-mono);
+  font-size: 11px;
+  color: var(--sf-text-2);
+  word-break: break-all;
+}
+
+.sf-repo-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.sf-repo-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--sf-danger-bg);
+  border: 1px solid var(--sf-border-2);
+  color: var(--sf-danger-text);
+  font-size: 11.5px;
+}
+
+.sf-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sf-text);
+  cursor: pointer;
+}
+
+.sf-checkbox-row input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+}
+
+.sf-settings-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: var(--sf-bg);
+  border: 1px solid var(--sf-border);
+  margin-top: 4px;
+}
