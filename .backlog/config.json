@@ -3,6 +3,8 @@
   "projectName": "SprintForge",
   "gitStrategy": "feature_branch",
   "defaultBaseBranch": "main",
+  "model": "conversation_default",
+  "thinkingLevel": "conversation_default",
   "buildCommand": "npm run build",
   "testCommand": "npm test",
   "deployCommand": "npm run build:deploy",
@@ -14,6 +16,6 @@
     "epic": 2,
     "sprint": 2,
     "story": 2,
-    "run": 6
+    "run": 7
   }
 }

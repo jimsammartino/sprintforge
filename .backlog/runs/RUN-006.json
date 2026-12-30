@@ -1,0 +1,16 @@
+{
+  "id": "RUN-006",
+  "storyId": "STORY-001",
+  "kind": "release",
+  "status": "passed",
+  "actor": "story-releaser",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "2dfee330-84f4-4c0d-b352-1bc808b29293",
+  "gitBranch": "main",
+  "summary": "Release Agent DEPLOYMENT_OUTCOME: SUCCEEDED. Bumped version to 0.2.0, merged story/story-001-model-setting-for-user-stories-and-repo-le into main (b9b5dc1), tagged v0.2.0, pushed main & tag to origin, and deployed v0.2.0 via npm run build:deploy.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-30T22:50:01.328Z",
+  "finishedAt": "2026-12-30T22:50:01.328Z"
+}

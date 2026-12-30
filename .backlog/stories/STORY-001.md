@@ -3,9 +3,10 @@ id: STORY-001
 title: Model setting for User Stories and Repo level Model & Thinking settings
 epicId: EPIC-001
 sprintId: SPRINT-001
-status: validating
-pipelineStage: releasing
+status: done
+pipelineStage: released
 priority: medium
+model: repo_default
 thinkingLevel: high
 labels: []
 acceptanceCriteria:
@@ -28,13 +29,18 @@ acceptanceCriteria:
       combinations.
 validationCommands: []
 planFilePath: C:\Users\jimsa\source\repos\Antigravity\sprintforge\.backlog\plans\STORY-001-plan.md
-gitBranch: story/story-001-model-setting-for-user-stories-and-repo-le
+gitBranch: main
 executionMode: current_chat
-conversationId: fe28e43f-8782-41a5-a819-77392c53ae50
-lastRunId: RUN-005
+conversationId: 2dfee330-84f4-4c0d-b352-1bc808b29293
+lastRunId: RUN-006
 lastValidationStatus: passed
+releaseVersion: 0.2.0
+releaseTag: v0.2.0
+releaseCommit: b9b5dc16917a3e6be8f397985ead9140c0f57017
+deploymentStatus: succeeded
+completedAt: '2026-12-30T22:50:01.331Z'
 createdAt: '2026-12-30T22:32:01.958Z'
-updatedAt: '2026-12-30T22:47:53.010Z'
+updatedAt: '2026-12-30T22:50:01.606Z'
 ---
 
 Add a "Model" drop down above "Thinking Level" to the User Story UI that is populated with the Gemini models available.
