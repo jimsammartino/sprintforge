@@ -3,6 +3,13 @@ import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
 import type { McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
 import { resolveStoryModelConfig, formatModelLabel, formatThinkingLabel } from '../../src/models';
+import {
+  formatDevelopmentStrategyLabel,
+  formatDevelopmentStrategyShortLabel,
+  formatPlanningStrategyLabel,
+  formatPlanningStrategyShortLabel,
+  resolveStoryPipelineStrategies,
+} from '../../src/strategies';
 import type { BoardState, Epic, ExecutionRun, GitStrategy, ProjectConfig, Sprint, Story, StoryStatus } from '../../src/types';
 import {
   CreateEpicModal,
@@ -80,6 +87,40 @@ function storyThinkingBadge(
       ? `Thinking Level: ${formatThinkingLabel(resolved.storyThinkingLevel)} → effective: ${formatThinkingLabel(resolved.effectiveThinkingLevel)}`
       : `Thinking Level: ${formatThinkingLabel(resolved.storyThinkingLevel)}`;
   return { text, title };
+}
+
+function storyPlanningBadge(
+  story: Story,
+  config?: ProjectConfig
+): { text: string; title: string; isCustom: boolean } {
+  const resolved = resolveStoryPipelineStrategies(story, config);
+  const shortEff = formatPlanningStrategyShortLabel(resolved.effectivePlanningStrategy);
+  const text = resolved.storyPlanningStrategy !== 'repo_default' ? shortEff : `Repo (${shortEff})`;
+  const title =
+    resolved.storyPlanningStrategy === 'repo_default'
+      ? `Planning Strategy: ${formatPlanningStrategyLabel(resolved.storyPlanningStrategy)} → effective: ${formatPlanningStrategyLabel(resolved.effectivePlanningStrategy)}`
+      : `Planning Strategy: ${formatPlanningStrategyLabel(resolved.storyPlanningStrategy)}`;
+  const isCustom =
+    resolved.storyPlanningStrategy !== 'repo_default' ||
+    resolved.effectivePlanningStrategy !== 'plan_verify_iterative';
+  return { text, title, isCustom };
+}
+
+function storyDevelopmentBadge(
+  story: Story,
+  config?: ProjectConfig
+): { text: string; title: string; isCustom: boolean } {
+  const resolved = resolveStoryPipelineStrategies(story, config);
+  const shortEff = formatDevelopmentStrategyShortLabel(resolved.effectiveDevelopmentStrategy);
+  const text = resolved.storyDevelopmentStrategy !== 'repo_default' ? shortEff : `Repo (${shortEff})`;
+  const title =
+    resolved.storyDevelopmentStrategy === 'repo_default'
+      ? `Development Strategy: ${formatDevelopmentStrategyLabel(resolved.storyDevelopmentStrategy)} → effective: ${formatDevelopmentStrategyLabel(resolved.effectiveDevelopmentStrategy)}`
+      : `Development Strategy: ${formatDevelopmentStrategyLabel(resolved.storyDevelopmentStrategy)}`;
+  const isCustom =
+    resolved.storyDevelopmentStrategy !== 'repo_default' ||
+    resolved.effectiveDevelopmentStrategy !== 'develop_build_verify_iterative';
+  return { text, title, isCustom };
 }
 
 function toFileUri(filePath: string): string {
@@ -298,6 +339,7 @@ export const AppView: React.FC = () => {
     async (story: Story) => {
       if (!app || !canUpdateContext || !board) return;
       const resolved = resolveStoryModelConfig(story, board.config);
+      const resolvedStrategies = resolveStoryPipelineStrategies(story, board.config);
       const modelSummary = `${formatModelLabel(resolved.storyModel)}${
         resolved.storyModel === 'repo_default' ? ` (effective: ${formatModelLabel(resolved.effectiveModel)})` : ''
       }`;
@@ -306,11 +348,22 @@ export const AppView: React.FC = () => {
           ? ` (effective: ${formatThinkingLabel(resolved.effectiveThinkingLevel)})`
           : ''
       }`;
+      const planningSummary = `${formatPlanningStrategyLabel(resolvedStrategies.storyPlanningStrategy)}${
+        resolvedStrategies.storyPlanningStrategy === 'repo_default'
+          ? ` (effective: ${formatPlanningStrategyLabel(resolvedStrategies.effectivePlanningStrategy)})`
+          : ''
+      }`;
+      const developmentSummary = `${formatDevelopmentStrategyLabel(resolvedStrategies.storyDevelopmentStrategy)}${
+        resolvedStrategies.storyDevelopmentStrategy === 'repo_default'
+          ? ` (effective: ${formatDevelopmentStrategyLabel(resolvedStrategies.effectiveDevelopmentStrategy)})`
+          : ''
+      }`;
       const summary = [
         `SprintForge Story ${story.id}: ${story.title}`,
         `Workspace: ${board.workspacePath}`,
         `Status: ${story.status} | Priority: ${story.priority}`,
         `Model: ${modelSummary} | Thinking Level: ${thinkingSummary}${resolved.subagentModel ? ` | Subagent Model: ${resolved.subagentModel}` : ''}`,
+        `Planning Strategy: ${planningSummary} | Development Strategy: ${developmentSummary}`,
         story.description ? `Description:\n${story.description}` : '',
         story.artifacts && story.artifacts.length > 0
           ? `Attached Artifacts:\n${story.artifacts.map((a) => `- [${a.id}] ${a.name}: ${a.filePath}`).join('\n')}`
@@ -605,6 +658,8 @@ export const AppView: React.FC = () => {
                             const total = story.acceptanceCriteria.length;
                             const mBadge = storyModelBadge(story, board.config);
                             const tBadge = storyThinkingBadge(story, board.config);
+                            const pBadge = storyPlanningBadge(story, board.config);
+                            const dBadge = storyDevelopmentBadge(story, board.config);
                             return (
                               <div
                                 key={story.id}
@@ -638,6 +693,16 @@ export const AppView: React.FC = () => {
                                   <span className="sf-pill" title={tBadge.title}>
                                     🧠 {tBadge.text}
                                   </span>
+                                  {pBadge.isCustom && (
+                                    <span className="sf-pill" title={pBadge.title}>
+                                      📋 {pBadge.text}
+                                    </span>
+                                  )}
+                                  {dBadge.isCustom && (
+                                    <span className="sf-pill" title={dBadge.title}>
+                                      🛠 {dBadge.text}
+                                    </span>
+                                  )}
                                   {story.pipelineStage && story.pipelineStage !== 'idle' && (
                                     <span
                                       className={`sf-pill ${
@@ -918,6 +983,8 @@ export const AppView: React.FC = () => {
                     {board.queue.map((story, idx) => {
                       const mBadge = storyModelBadge(story, board.config);
                       const tBadge = storyThinkingBadge(story, board.config);
+                      const pBadge = storyPlanningBadge(story, board.config);
+                      const dBadge = storyDevelopmentBadge(story, board.config);
                       return (
                       <div key={story.id} className="sf-queue-item">
                         <div className="sf-row" style={{ flex: 1, minWidth: 220 }}>
@@ -936,6 +1003,12 @@ export const AppView: React.FC = () => {
                               </span>
                               <span className="sf-pill" title={tBadge.title}>
                                 🧠 {tBadge.text}
+                              </span>
+                              <span className="sf-pill" title={pBadge.title}>
+                                📋 {pBadge.text}
+                              </span>
+                              <span className="sf-pill" title={dBadge.title}>
+                                🛠 {dBadge.text}
                               </span>
                               <span className="sf-pill info">Git: {effectiveGitStrategy(story)}</span>
                               {story.sprintId && <span className="sf-pill">{story.sprintId}</span>}

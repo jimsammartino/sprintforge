@@ -58,6 +58,36 @@ export interface ResolvedStoryModelConfig {
   xhighFallbackApplied: boolean;
 }
 
+export type PlanningStrategy =
+  | 'plan_verify_iterative'
+  | 'plan_verify_once'
+  | 'plan_only'
+  | 'no_planning';
+
+export type StoryPlanningStrategy = 'repo_default' | PlanningStrategy;
+
+export type DevelopmentStrategy =
+  | 'develop_build_verify_iterative'
+  | 'develop_build_verify_once'
+  | 'develop_build_only';
+
+export type StoryDevelopmentStrategy = 'repo_default' | DevelopmentStrategy;
+
+export interface ResolvedStoryPipelineStrategies {
+  storyPlanningStrategy: StoryPlanningStrategy;
+  storyDevelopmentStrategy: StoryDevelopmentStrategy;
+  repoPlanningStrategy: PlanningStrategy;
+  repoDevelopmentStrategy: DevelopmentStrategy;
+  effectivePlanningStrategy: PlanningStrategy;
+  effectiveDevelopmentStrategy: DevelopmentStrategy;
+  runPlanner: boolean;
+  runPlanVerifier: boolean;
+  iteratePlanVerification: boolean;
+  runCodeVerifier: boolean;
+  iterateCodeVerification: boolean;
+  iterateBuildFixes: boolean;
+}
+
 export type ExecutionMode = 'current_chat' | 'background_chat';
 
 export type ArtifactKind =
@@ -123,6 +153,8 @@ export interface Story {
   priority: Priority;
   model: StoryModelSetting;
   thinkingLevel: StoryThinkingLevel;
+  planningStrategy: StoryPlanningStrategy;
+  developmentStrategy: StoryDevelopmentStrategy;
   points?: number;
   queueOrder?: number;
   labels: string[];
@@ -198,6 +230,8 @@ export interface ProjectConfig {
   defaultBaseBranch?: string;
   model: RepoModelSetting;
   thinkingLevel: RepoThinkingLevel;
+  planningStrategy: PlanningStrategy;
+  developmentStrategy: DevelopmentStrategy;
   buildCommand: string;
   testCommand: string;
   deployCommand: string;
@@ -244,6 +278,8 @@ export interface WorkspaceEntry {
   exists?: boolean;
   model?: RepoModelSetting;
   thinkingLevel?: RepoThinkingLevel;
+  planningStrategy?: PlanningStrategy;
+  developmentStrategy?: DevelopmentStrategy;
 }
 
 export interface WorkspaceRegistry {

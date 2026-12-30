@@ -1,5 +1,32 @@
 import { formatModelLabel, formatThinkingLabel, resolveStoryModelConfig } from '../../src/models';
-import type { BoardState, Epic, GitStrategy, ResolvedStoryModelConfig, Sprint, Story } from '../../src/types';
+import {
+  formatDevelopmentStrategyLabel,
+  formatDevelopmentStrategyShortLabel,
+  formatPlanningStrategyLabel,
+  formatPlanningStrategyShortLabel,
+  resolveStoryPipelineStrategies,
+} from '../../src/strategies';
+import type {
+  BoardState,
+  Epic,
+  GitStrategy,
+  ResolvedStoryModelConfig,
+  ResolvedStoryPipelineStrategies,
+  Sprint,
+  Story,
+} from '../../src/types';
+
+function formatStrategyDirective(resolved: ResolvedStoryPipelineStrategies): string {
+  const planningSource =
+    resolved.storyPlanningStrategy === 'repo_default'
+      ? `${formatPlanningStrategyLabel(resolved.storyPlanningStrategy)} (inherited from Repo: ${formatPlanningStrategyLabel(resolved.effectivePlanningStrategy)})`
+      : formatPlanningStrategyLabel(resolved.effectivePlanningStrategy);
+  const developmentSource =
+    resolved.storyDevelopmentStrategy === 'repo_default'
+      ? `${formatDevelopmentStrategyLabel(resolved.storyDevelopmentStrategy)} (inherited from Repo: ${formatDevelopmentStrategyLabel(resolved.effectiveDevelopmentStrategy)})`
+      : formatDevelopmentStrategyLabel(resolved.effectiveDevelopmentStrategy);
+  return `Planning Strategy: ${planningSource} | Development Strategy: ${developmentSource}`;
+}
 
 function formatModelDirective(resolved: ResolvedStoryModelConfig): string {
   const modelSource =
@@ -100,11 +127,80 @@ export function buildExecuteStoryPrompt(
 
   const branchStrategy = effectiveStrategy === 'git_worktree' ? 'git_worktree' : 'feature_branch';
   const resolvedModel = resolveStoryModelConfig(story, board.config);
+  const resolvedStrategies = resolveStoryPipelineStrategies(story, board.config);
+
+  const stageSteps: string[] = [
+    `Create a new Git feature branch named for ${story.id} via \`prepare_story_git\` (\`requireFeatureBranch: true\`).`,
+  ];
+
+  switch (resolvedStrategies.effectivePlanningStrategy) {
+    case 'plan_verify_iterative':
+      stageSteps.push(
+        `Launch **Planner Agent** (\`story-planner\`) to write an execution plan; save it via \`save_story_plan\`.`,
+        `Launch **Verifier Agent** (\`story-verifier\`, Plan Review Mode) to audit the plan for (1) architecture/coding-standards/markdown-doc violations, (2) potential oversights/code issues, and (3) story misinterpretation. If any issues are found, send them back to the Planner Agent and re-verify iteratively (up to \`maxReviewIterations\`) until \`VERDICT: APPROVED\`.`
+      );
+      break;
+    case 'plan_verify_once':
+      stageSteps.push(
+        `Launch **Planner Agent** (\`story-planner\`) to write an execution plan; save it via \`save_story_plan\`.`,
+        `Launch **Verifier Agent** (\`story-verifier\`, Plan Review Mode) **once** (single pass — do NOT loop). If \`VERDICT: ISSUES_FOUND\`, record the failed \`verify_plan\` run via \`record_execution_run\`, mark ${story.id} \`status: "blocked"\` with \`pipelineStage: "failed"\` and a clear \`blockerReason\`, call \`open_board\`, and **cancel/stop processing immediately** (do NOT send issues back to the Planner Agent or proceed to Development).`
+      );
+      break;
+    case 'plan_only':
+      stageSteps.push(
+        `Launch **Planner Agent** (\`story-planner\`) to write an execution plan; save it via \`save_story_plan\` (\`pipelineStage: "developing"\`). **Skip Plan Verification (\`story-verifier\` Plan Review Mode) completely** and proceed directly to Development.`
+      );
+      break;
+    case 'no_planning':
+      stageSteps.push(
+        `**Skip Planning (\`story-planner\`) and Plan Verification (\`story-verifier\` Plan Review Mode) completely** — proceed directly from Feature Branch to Development.`
+      );
+      break;
+  }
+
+  if (resolvedStrategies.runPlanner) {
+    const planAdj = resolvedStrategies.runPlanVerifier ? 'approved' : 'saved';
+    stageSteps.push(
+      `Launch **Developer Agent** (\`story-developer\`) to execute the ${planAdj} execution plan in the new feature branch.`
+    );
+  } else {
+    stageSteps.push(
+      `Launch **Developer Agent** (\`story-developer\`) to implement ${story.id} directly in the new feature branch from the User Story description, acceptance criteria, attached artifacts, and repository documentation (no execution plan file exists under \`No planning\`).`
+    );
+  }
+
+  switch (resolvedStrategies.effectiveDevelopmentStrategy) {
+    case 'develop_build_verify_iterative':
+      stageSteps.push(
+        `Launch **Verifier Agent** (\`story-verifier\`, Code Review Mode) to audit the feature-branch changes for potential bugs, architecture/coding-standards/markdown-doc violations, story inconsistencies, and out-of-scope edits. If any issues are found, send them back to the Developer Agent and re-verify iteratively (up to \`maxReviewIterations\`) until \`VERDICT: APPROVED\`.`,
+        `Launch **Build Agent** (\`story-builder\`) to build and test the feature branch and document any build errors/failures. If any issues are found, send them back to the Developer Agent (re-verifying code if changed materially) and re-run Build Agent iteratively (up to \`maxReviewIterations\`) until \`VERDICT: PASSED\`.`
+      );
+      break;
+    case 'develop_build_verify_once':
+      stageSteps.push(
+        `Launch **Verifier Agent** (\`story-verifier\`, Code Review Mode) **once** (single pass — do NOT loop). If \`VERDICT: ISSUES_FOUND\`, record the failed \`verify_code\` run via \`record_execution_run\`, mark ${story.id} \`status: "blocked"\` with \`pipelineStage: "failed"\` and a clear \`blockerReason\`, call \`open_board\`, and **cancel/stop processing immediately** (do NOT loop back to the Developer Agent).`,
+        `Launch **Build Agent** (\`story-builder\`) **once** (single pass — do NOT loop) to build and test the feature branch. If \`VERDICT: ISSUES_FOUND\`, record the failed \`build\` run via \`record_execution_run\`, mark ${story.id} \`status: "blocked"\` with \`pipelineStage: "failed"\` and a clear \`blockerReason\`, call \`open_board\`, and **cancel/stop processing immediately** (do NOT loop back to the Developer Agent).`
+      );
+      break;
+    case 'develop_build_only':
+      stageSteps.push(
+        `**Skip Code Verification (\`story-verifier\` Code Review Mode) completely.** Launch **Build Agent** (\`story-builder\`) to build and test the feature branch and document any build errors/failures. If any build or test failures are found, send them back to the Developer Agent and re-run the Build Agent iteratively (up to \`maxReviewIterations\`, without invoking Code Verifier) until \`VERDICT: PASSED\`.`
+      );
+      break;
+  }
+
+  stageSteps.push(
+    `Launch **Release Agent** (\`story-releaser\`) to follow the repository's \`DEPLOY.md\` runbook if present (or standard commit, merge, push, version tag, and \`deployCommand\` otherwise) and report the exact deployment outcome.`,
+    `Record every executed stage run via \`record_execution_run\`, update ${story.id}'s final status according to the Release Agent's deployment outcome (\`done\` on success, \`blocked\` on failure), and call \`open_board\`.`
+  );
+
+  const numberedSteps = stageSteps.map((step, i) => `${i + 1}. ${step}`);
 
   return [
     `Use the \`sprintforge-execute\` multi-agent delivery pipeline to process User Story ${story.id} in workspace \`${board.workspacePath}\`.`,
     `Story: ${story.id} — ${story.title}`,
     formatModelDirective(resolvedModel),
+    formatStrategyDirective(resolvedStrategies),
     `Execution Mode: ${mode} | Feature Branch Strategy: ${branchStrategy} | Base Branch: ${cfg?.defaultBaseBranch ?? 'main'} | Max Review Iterations: ${cfg?.maxReviewIterations ?? 3}`,
     cfg?.buildCommand ? `Build Command: \`${cfg.buildCommand}\`` : '',
     cfg?.testCommand ? `Test Command: \`${cfg.testCommand}\`` : '',
@@ -113,15 +209,8 @@ export function buildExecuteStoryPrompt(
     story.description ? `Description:\n${story.description}` : '',
     formatArtifactsSection(story),
     `Acceptance Criteria:\n${criteriaText}`,
-    `Execute EVERY stage in order, waiting for each launched agent to finish before proceeding:`,
-    `1. Create a new Git feature branch named for ${story.id} via \`prepare_story_git\` (\`requireFeatureBranch: true\`).`,
-    `2. Launch **Planner Agent** (\`story-planner\`) to write an execution plan; save it via \`save_story_plan\`.`,
-    `3. Launch **Verifier Agent** (\`story-verifier\`, Plan Review Mode) to audit the plan for (1) architecture/coding-standards/markdown-doc violations, (2) potential oversights/code issues, and (3) story misinterpretation. If any issues are found, send them back to the Planner Agent and re-verify until approved.`,
-    `4. Launch **Developer Agent** (\`story-developer\`) to execute the approved plan in the new feature branch.`,
-    `5. Launch **Verifier Agent** (\`story-verifier\`, Code Review Mode) to audit the feature-branch changes for potential bugs, architecture/coding-standards/markdown-doc violations, story inconsistencies, and out-of-scope edits. If any issues are found, send them back to the Developer Agent and re-verify until approved.`,
-    `6. Launch **Build Agent** (\`story-builder\`) to build and test the feature branch and document any build errors/failures. If any issues are found, send them back to the Developer Agent until the build is clean.`,
-    `7. Launch **Release Agent** (\`story-releaser\`) to follow the repository's \`DEPLOY.md\` runbook if present (or standard commit, merge, push, version tag, and \`deployCommand\` otherwise) and report the exact deployment outcome.`,
-    `8. Record every stage run via \`record_execution_run\`, update ${story.id}'s final status according to the Release Agent's deployment outcome (\`done\` on success, \`blocked\` on failure), and call \`open_board\`.`,
+    `Execute EVERY stage below in order according to the resolved Planning Strategy and Development Strategy, waiting for each launched agent to finish before proceeding:`,
+    ...numberedSteps,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -132,6 +221,7 @@ export function buildRunQueuePrompt(board: BoardState, sprintId?: string): strin
   const list = queued
     .map((s, idx) => {
       const r = resolveStoryModelConfig(s, board.config);
+      const strat = resolveStoryPipelineStrategies(s, board.config);
       const target = r.subagentModel
         ? r.subagentModel
         : r.effectiveModel !== 'conversation_default'
@@ -139,14 +229,14 @@ export function buildRunQueuePrompt(board: BoardState, sprintId?: string): strin
           : r.thinkingSuffix
             ? `conversation model ${r.thinkingSuffix}`
             : 'conversation default (omit Model)';
-      return `${idx + 1}. ${s.id}: ${s.title} [Model: ${formatModelLabel(r.storyModel)}, Thinking: ${formatThinkingLabel(r.storyThinkingLevel)} -> ${target}]`;
+      return `${idx + 1}. ${s.id}: ${s.title} [Model: ${formatModelLabel(r.storyModel)}, Thinking: ${formatThinkingLabel(r.storyThinkingLevel)} -> ${target} | Plan: ${formatPlanningStrategyShortLabel(strat.effectivePlanningStrategy)} | Dev: ${formatDevelopmentStrategyShortLabel(strat.effectiveDevelopmentStrategy)}]`;
     })
     .join('\n');
   return [
     `Use the \`sprintforge-execute\` multi-agent delivery pipeline to process the queued SprintForge stories sequentially in workspace \`${board.workspacePath}\`.`,
     sprintId ? `Scope: Sprint ${sprintId}` : 'Scope: All queued stories',
     `Current Queue:\n${list}`,
-    `For each queued story in order: claim it via \`get_next_queued_story\` (\`claim: true\`), inspect \`effectiveModelConfig\` (or resolve \`story.model\` / \`story.thinkingLevel\` where \`repo_default\` inherits from Repo \`config.model\` / \`config.thinkingLevel\` and \`conversation_default\` inherits from the active conversation; apply \`Gemini Carbon\` \`(XHigh)\` → \`(High)\` fallback), and on EVERY \`invoke_subagent\` call apply the 4-case rule: (A) both concrete → pass \`effectiveModelConfig.subagentModel\`; (B) concrete model + \`conversation_default\` thinking → pass that model with the active conversation's thinking suffix; (C) \`conversation_default\` model + concrete thinking → pass the active conversation's Gemini family with \`thinkingSuffix\`; (D) both \`conversation_default\` → omit \`Model\`. Create the story's named feature branch and run the complete pipeline (Planner Agent ↔ Verifier Agent → Developer Agent ↔ Verifier Agent → Build Agent ↔ Developer Agent → Release Agent commit/merge/push/tag/deploy → update story status from deployment outcome). Stop and report immediately if any story becomes \`blocked\`.`,
+    `For each queued story in order: claim it via \`get_next_queued_story\` (\`claim: true\`), inspect both \`effectiveModelConfig\` and \`effectivePipelineStrategies\` (resolving \`repo_default\` against Repo \`config.model\`, \`config.thinkingLevel\`, \`config.planningStrategy\`, and \`config.developmentStrategy\`; honoring \`conversation_default\` and applying \`Gemini Carbon\` \`(XHigh)\` → \`(High)\` fallback). On EVERY \`invoke_subagent\` call apply the 4-case Model rule: (A) both concrete → pass \`effectiveModelConfig.subagentModel\`; (B) concrete model + \`conversation_default\` thinking → pass that model with the active conversation's thinking suffix; (C) \`conversation_default\` model + concrete thinking → pass the active conversation's Gemini family with \`thinkingSuffix\`; (D) both \`conversation_default\` → omit \`Model\`. Create the story's named feature branch and execute each story strictly according to its resolved \`effectivePlanningStrategy\` (\`plan_verify_iterative\`, \`plan_verify_once\`, \`plan_only\`, or \`no_planning\`) and \`effectiveDevelopmentStrategy\` (\`develop_build_verify_iterative\`, \`develop_build_verify_once\`, or \`develop_build_only\`) per \`sprintforge-execute\`, followed by Release Agent commit/merge/push/tag/deploy and final story status update. Stop and report immediately if any story becomes \`blocked\`.`,
   ].join('\n\n');
 }
 

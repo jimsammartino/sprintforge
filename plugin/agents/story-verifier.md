@@ -37,8 +37,18 @@ Audit and document **every** issue across these three mandatory categories:
 
 Inspect the actual `git status`, `git diff <baseBranch>...HEAD` (and unstaged
 changes if any), and read every modified/created file in full alongside the
-User Story, **all attached User Story artifacts**, the approved execution plan,
-and all repository markdown documentation.
+User Story, **all attached User Story artifacts**, all repository markdown
+documentation, and the execution-plan context matching the story's effective
+Planning Strategy:
+- **Verified/Approved Execution Plan** (`plan_verify_iterative` /
+  `plan_verify_once`): Compare the diff against both the User Story and the
+  verified Execution Plan.
+- **Unverified Execution Plan** (`plan_only`): Review the Planner Agent's saved
+  Execution Plan for context while verifying the diff strictly against the User
+  Story, acceptance criteria, attached artifacts, and repository documentation.
+- **No Execution Plan** (`no_planning`): Do not expect a
+  `.backlog/plans/<id>-plan.md` file; audit the diff directly against the User
+  Story, acceptance criteria, attached artifacts, and repository documentation.
 
 Audit and document **every** issue across these four mandatory categories:
 1. **Potential Bugs:** Logic defects, null/edge-case crashes, concurrency/state
