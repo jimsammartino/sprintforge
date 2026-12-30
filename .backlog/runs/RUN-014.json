@@ -1,0 +1,16 @@
+{
+  "id": "RUN-014",
+  "storyId": "STORY-002",
+  "kind": "release",
+  "status": "passed",
+  "actor": "story-releaser",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "768b978b-15c3-48df-8ca8-6402feb86795",
+  "gitBranch": "main",
+  "summary": "Release Agent DEPLOYMENT_OUTCOME: SUCCEEDED. Bumped version to 0.3.0, merged story/story-002-add-planning-strategy-and-development-stra into main (06e99e8), tagged v0.3.0, pushed main & tag to origin, and deployed v0.3.0 via npm run build:deploy.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-30T23:23:34.257Z",
+  "finishedAt": "2026-12-30T23:23:34.257Z"
+}

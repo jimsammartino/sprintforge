@@ -5,6 +5,8 @@
   "defaultBaseBranch": "main",
   "model": "conversation_default",
   "thinkingLevel": "conversation_default",
+  "planningStrategy": "plan_verify_iterative",
+  "developmentStrategy": "develop_build_verify_iterative",
   "buildCommand": "npm run build",
   "testCommand": "npm test",
   "deployCommand": "npm run build:deploy",
@@ -16,6 +18,6 @@
     "epic": 2,
     "sprint": 2,
     "story": 3,
-    "run": 14
+    "run": 15
   }
 }

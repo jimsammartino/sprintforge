@@ -3,11 +3,13 @@ id: STORY-002
 title: Add Planning Strategy and Development Strategy options to Repo UI and User Story UI
 epicId: EPIC-001
 sprintId: SPRINT-001
-status: validating
-pipelineStage: releasing
+status: done
+pipelineStage: released
 priority: high
 model: repo_default
 thinkingLevel: high
+planningStrategy: repo_default
+developmentStrategy: repo_default
 labels: []
 acceptanceCriteria:
   - id: AC-1
@@ -32,13 +34,18 @@ acceptanceCriteria:
       tests/sprintforge.test.mjs E2E coverage.
 validationCommands: []
 planFilePath: C:\Users\jimsa\source\repos\Antigravity\sprintforge\.backlog\plans\STORY-002-plan.md
-gitBranch: story/story-002-add-planning-strategy-and-development-stra
+gitBranch: main
 executionMode: current_chat
-conversationId: 2e46f2f0-6b17-4b91-ac1a-b10bec08db29
-lastRunId: RUN-013
+conversationId: 768b978b-15c3-48df-8ca8-6402feb86795
+lastRunId: RUN-014
 lastValidationStatus: passed
+releaseVersion: 0.3.0
+releaseTag: v0.3.0
+releaseCommit: 06e99e86982148e19468211479974ef54783d9a5
+deploymentStatus: succeeded
+completedAt: '2026-12-30T23:23:34.260Z'
 createdAt: '2026-12-30T22:57:57.456Z'
-updatedAt: '2026-12-30T23:21:52.217Z'
+updatedAt: '2026-12-30T23:23:34.567Z'
 ---
 
 Add a Planning Strategy drop down to the Repo UI and User Story UI.
