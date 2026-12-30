@@ -1211,6 +1211,34 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
   );
 
   server.registerTool(
+    'app_update_workspace',
+    {
+      title: 'Update registered repository',
+      description:
+        'Update a registered SprintForge repository entry (display name and/or local path). Syncs projectName in .backlog/config.json when initialized.',
+      inputSchema: {
+        originalPath: z.string().min(1),
+        workspacePath: z.string().min(1).optional(),
+        name: z.string().min(1).optional(),
+        initIfMissing: z.boolean().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const workspace = store.updateWorkspaceEntry(args.originalPath, {
+        path: args.workspacePath,
+        name: args.name,
+        initIfMissing: args.initIfMissing,
+      });
+      const board = store.getBoardState();
+      return {
+        content: [{ type: 'text', text: `Updated repository "${workspace.name}" (${workspace.path}).` }],
+        structuredContent: { workspace, board },
+      };
+    }
+  );
+
+  server.registerTool(
     'app_remove_workspace',
     {
       title: 'Remove workspace from recent list',

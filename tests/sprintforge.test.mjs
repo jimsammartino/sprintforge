@@ -348,3 +348,150 @@ test('SprintForge MCP Server full pipeline E2E (UI, CRUD, queue, plans, review l
     fs.rmSync(remoteDir, { recursive: true, force: true });
   }
 });
+
+test('SprintForge multi-repo support (add, switch, edit name/path, remove preserving .backlog)', async () => {
+  assert.ok(fs.existsSync(serverBundle), 'Server bundle must exist');
+  assert.ok(fs.existsSync(uiBundle), 'UI single-file bundle must exist');
+
+  const uiHtml = fs.readFileSync(uiBundle, 'utf8');
+  assert.ok(uiHtml.includes('Manage Repos'), 'UI bundle should include Manage Repos button');
+  assert.ok(uiHtml.includes('Manage Repositories'), 'UI bundle should include Manage Repositories dialog');
+
+  const dataDir = makeTempDir('sf-multi-data-');
+  const { repoDir: repoA, remoteDir: remoteA } = initTempGitRepoWithRemote();
+  const { repoDir: repoB, remoteDir: remoteB } = initTempGitRepoWithRemote();
+  const { repoDir: repoC, remoteDir: remoteC } = initTempGitRepoWithRemote();
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverBundle, '--data-dir', dataDir, '--html', uiBundle],
+  });
+  const client = new Client({ name: 'sprintforge-multi-test', version: '0.2.0' });
+
+  try {
+    await client.connect(transport);
+
+    // 1. Add Repo A and verify .backlog/ files are created
+    const initA = await client.callTool({
+      name: 'init_or_select_workspace',
+      arguments: {
+        workspacePath: repoA,
+        projectName: 'Alpha Service',
+        gitStrategy: 'feature_branch',
+      },
+    });
+    assert.ok(!initA.isError);
+    assert.ok(fs.existsSync(path.join(repoA, '.backlog', 'config.json')));
+    assert.ok(fs.existsSync(path.join(repoA, '.backlog', 'epics')));
+    assert.ok(fs.existsSync(path.join(repoA, '.backlog', 'sprints')));
+    assert.ok(fs.existsSync(path.join(repoA, '.backlog', 'stories')));
+
+    await client.callTool({ name: 'create_epic', arguments: { title: 'Alpha Epic' } });
+    await client.callTool({ name: 'create_sprint', arguments: { name: 'Alpha Sprint 1' } });
+    await client.callTool({ name: 'create_story', arguments: { title: 'Alpha Story 1', status: 'ready' } });
+
+    // 2. Add Repo B (same initialization flow) and create separate backlog items
+    const initB = await client.callTool({
+      name: 'init_or_select_workspace',
+      arguments: {
+        workspacePath: repoB,
+        projectName: 'Beta App',
+        gitStrategy: 'git_worktree',
+      },
+    });
+    assert.ok(!initB.isError);
+    assert.ok(fs.existsSync(path.join(repoB, '.backlog', 'config.json')));
+    assert.equal(initB.structuredContent.board.workspaces.length, 2);
+    assert.deepEqual(
+      initB.structuredContent.board.workspaces.map((w) => w.name),
+      ['Alpha Service', 'Beta App']
+    );
+    assert.equal(initB.structuredContent.board.workspaces[0].initialized, true);
+    assert.equal(initB.structuredContent.board.workspaces[1].exists, true);
+
+    await client.callTool({ name: 'create_epic', arguments: { title: 'Beta Epic' } });
+    await client.callTool({ name: 'create_story', arguments: { title: 'Beta Story 1', status: 'draft' } });
+    await client.callTool({ name: 'create_story', arguments: { title: 'Beta Story 2', status: 'queued' } });
+
+    // 3. Switch back to Repo A via get_board_state and verify full isolation & stable ordering
+    const switchToA = await client.callTool({
+      name: 'get_board_state',
+      arguments: { workspacePath: repoA },
+    });
+    const boardA = switchToA.structuredContent.board;
+    assert.equal(boardA.config.projectName, 'Alpha Service');
+    assert.equal(boardA.epics.length, 1);
+    assert.equal(boardA.epics[0].title, 'Alpha Epic');
+    assert.equal(boardA.sprints.length, 1);
+    assert.equal(boardA.stories.length, 1);
+    assert.equal(boardA.stories[0].title, 'Alpha Story 1');
+    assert.deepEqual(
+      boardA.workspaces.map((w) => w.name),
+      ['Alpha Service', 'Beta App'],
+      'Switching repos should preserve stable dropdown order'
+    );
+
+    // Switch back to Repo B
+    const switchToB = await client.callTool({
+      name: 'get_board_state',
+      arguments: { workspacePath: repoB },
+    });
+    const boardB = switchToB.structuredContent.board;
+    assert.equal(boardB.config.projectName, 'Beta App');
+    assert.equal(boardB.epics[0].title, 'Beta Epic');
+    assert.equal(boardB.stories.length, 2);
+
+    // 4. Edit Repo A display name via app_update_workspace and verify .backlog/config.json syncs
+    const renamedA = await client.callTool({
+      name: 'app_update_workspace',
+      arguments: {
+        originalPath: repoA,
+        name: 'Alpha Platform',
+      },
+    });
+    assert.ok(!renamedA.isError);
+    assert.equal(renamedA.structuredContent.workspace.name, 'Alpha Platform');
+    assert.equal(renamedA.structuredContent.board.workspaces[0].name, 'Alpha Platform');
+    const cfgA = JSON.parse(fs.readFileSync(path.join(repoA, '.backlog', 'config.json'), 'utf8'));
+    assert.equal(cfgA.projectName, 'Alpha Platform');
+
+    // 5. Edit Repo B path -> Repo C with initIfMissing: true
+    const movedB = await client.callTool({
+      name: 'app_update_workspace',
+      arguments: {
+        originalPath: repoB,
+        workspacePath: repoC,
+        name: 'Gamma App',
+        initIfMissing: true,
+      },
+    });
+    assert.ok(!movedB.isError);
+    assert.equal(movedB.structuredContent.board.workspacePath, path.resolve(repoC));
+    assert.equal(movedB.structuredContent.board.config.projectName, 'Gamma App');
+    assert.ok(fs.existsSync(path.join(repoC, '.backlog', 'config.json')));
+    assert.deepEqual(
+      movedB.structuredContent.board.workspaces.map((w) => w.name),
+      ['Alpha Platform', 'Gamma App']
+    );
+
+    // 6. Remove active repo (Repo C) via app_remove_workspace -> falls back to Repo A & preserves .backlog/ on disk
+    const removedC = await client.callTool({
+      name: 'app_remove_workspace',
+      arguments: { workspacePath: repoC },
+    });
+    assert.ok(!removedC.isError);
+    assert.equal(removedC.structuredContent.board.workspaces.length, 1);
+    assert.equal(removedC.structuredContent.board.workspacePath, path.resolve(repoA));
+    assert.equal(removedC.structuredContent.board.config.projectName, 'Alpha Platform');
+    assert.ok(
+      fs.existsSync(path.join(repoC, '.backlog', 'config.json')),
+      'Removing a repo from SprintForge must leave .backlog/ intact on disk'
+    );
+  } finally {
+    await client.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    for (const d of [repoA, remoteA, repoB, remoteB, repoC, remoteC]) {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  }
+});

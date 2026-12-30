@@ -209,6 +209,8 @@ export interface WorkspaceEntry {
   path: string;
   name: string;
   lastOpenedAt: string;
+  initialized?: boolean;
+  exists?: boolean;
 }
 
 export interface WorkspaceRegistry {

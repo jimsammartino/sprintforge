@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
 import type { McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
@@ -7,6 +7,7 @@ import {
   CreateEpicModal,
   CreateSprintModal,
   CreateStoryModal,
+  ManageReposModal,
   SettingsModal,
   WorkspaceModal,
 } from './components/Modals';
@@ -77,7 +78,15 @@ export const AppView: React.FC = () => {
   const [expandedRun, setExpandedRun] = useState<ExecutionRun | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [modal, setModal] = useState<null | 'workspace' | 'settings' | 'epic' | 'sprint' | 'story'>(null);
+  const [modal, setModal] = useState<null | 'workspace' | 'repos' | 'repos_add' | 'settings' | 'epic' | 'sprint' | 'story'>(null);
+  const lastWorkspaceRef = useRef<string | undefined>(undefined);
+
+  const resetRepoScopedUi = useCallback(() => {
+    setFilterSprintId('');
+    setFilterEpicId('');
+    setSelectedStoryId(null);
+    setExpandedRun(null);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -103,11 +112,27 @@ export const AppView: React.FC = () => {
               selectedSprintId?: string;
             }
           | undefined;
-        if (sc?.board) setBoard(sc.board);
+        if (sc?.board) {
+          const nextPath = sc.board.workspacePath?.toLowerCase();
+          const prevPath = lastWorkspaceRef.current?.toLowerCase();
+          if (prevPath && nextPath !== prevPath) {
+            setFilterSprintId(sc.selectedSprintId ?? '');
+            setFilterEpicId(sc.selectedEpicId ?? '');
+            setSelectedStoryId(sc.selectedStoryId ?? null);
+            setExpandedRun(null);
+          } else {
+            if (sc.selectedStoryId) setSelectedStoryId(sc.selectedStoryId);
+            if (sc.selectedEpicId) setFilterEpicId(sc.selectedEpicId);
+            if (sc.selectedSprintId) setFilterSprintId(sc.selectedSprintId);
+          }
+          lastWorkspaceRef.current = sc.board.workspacePath;
+          setBoard(sc.board);
+        } else {
+          if (sc?.selectedStoryId) setSelectedStoryId(sc.selectedStoryId);
+          if (sc?.selectedEpicId) setFilterEpicId(sc.selectedEpicId);
+          if (sc?.selectedSprintId) setFilterSprintId(sc.selectedSprintId);
+        }
         if (sc?.view) setView(sc.view);
-        if (sc?.selectedStoryId) setSelectedStoryId(sc.selectedStoryId);
-        if (sc?.selectedEpicId) setFilterEpicId(sc.selectedEpicId);
-        if (sc?.selectedSprintId) setFilterSprintId(sc.selectedSprintId);
       };
       createdApp.onhostcontextchanged = (ctx) => {
         setHostContext((prev) => ({ ...prev, ...ctx }));
@@ -140,7 +165,14 @@ export const AppView: React.FC = () => {
         }
         const sc = (res.structuredContent ?? {}) as Record<string, unknown>;
         if (sc.board) {
-          setBoard(sc.board as BoardState);
+          const nextBoard = sc.board as BoardState;
+          const nextPath = nextBoard.workspacePath?.toLowerCase();
+          const prevPath = lastWorkspaceRef.current?.toLowerCase();
+          if (prevPath && nextPath !== prevPath) {
+            resetRepoScopedUi();
+          }
+          lastWorkspaceRef.current = nextBoard.workspacePath;
+          setBoard(nextBoard);
         }
         return sc as T;
       } catch (err) {
@@ -150,7 +182,20 @@ export const AppView: React.FC = () => {
         setBusy(false);
       }
     },
-    [app, showToast]
+    [app, showToast, resetRepoScopedUi]
+  );
+
+  const handleSelectRepo = useCallback(
+    async (workspacePath: string) => {
+      if (!workspacePath) return;
+      resetRepoScopedUi();
+      const res = await callTool<{ board?: BoardState }>('get_board_state', { workspacePath });
+      if (res?.board) {
+        const label = res.board.config?.projectName ?? res.board.workspaces.find((w) => w.path.toLowerCase() === workspacePath.toLowerCase())?.name ?? workspacePath;
+        showToast(`Switched to ${label}.`);
+      }
+    },
+    [callTool, resetRepoScopedUi, showToast]
   );
 
   // Initial fetch if tool result hasn't arrived yet
@@ -340,29 +385,41 @@ export const AppView: React.FC = () => {
           <div className="sf-logo">SF</div>
           <div className="sf-title-group">
             <span className="sf-title">SprintForge</span>
-            <select
-              className="sf-select compact"
-              value={board.workspacePath ?? ''}
-              onChange={(e) => {
-                if (e.target.value === '__add__') {
-                  setModal('workspace');
-                } else if (e.target.value) {
-                  void callTool('get_board_state', { workspacePath: e.target.value });
-                }
-              }}
-            >
-              {!board.workspacePath && <option value="">Select repository...</option>}
-              {board.workspaces.map((w) => (
-                <option key={w.path} value={w.path}>
-                  {w.name}
-                </option>
-              ))}
-              {board.workspacePath &&
-                !board.workspaces.some((w) => w.path.toLowerCase() === board.workspacePath!.toLowerCase()) && (
-                  <option value={board.workspacePath}>{board.workspacePath}</option>
+            <div className="sf-repo-controls">
+              <select
+                className="sf-select compact sf-repo-select"
+                aria-label="Select repository"
+                title={board.workspacePath ?? 'Select repository'}
+                disabled={busy || (board.workspaces.length === 0 && !board.workspacePath)}
+                value={board.workspacePath ?? ''}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    void handleSelectRepo(e.target.value);
+                  }
+                }}
+              >
+                {!board.workspacePath && (
+                  <option value="">{board.workspaces.length === 0 ? 'No repos added' : 'Select repository...'}</option>
                 )}
-              <option value="__add__">+ Open / Init Repo...</option>
-            </select>
+                {board.workspaces.map((w) => (
+                  <option key={w.path} value={w.path}>
+                    {w.name}
+                  </option>
+                ))}
+                {board.workspacePath &&
+                  !board.workspaces.some((w) => w.path.toLowerCase() === board.workspacePath!.toLowerCase()) && (
+                    <option value={board.workspacePath}>{board.config?.projectName ?? board.workspacePath}</option>
+                  )}
+              </select>
+              <button
+                className="sf-btn sm"
+                disabled={busy}
+                onClick={() => setModal('repos')}
+                title="Add, edit, or remove repositories"
+              >
+                Manage Repos
+              </button>
+            </div>
             {board.git?.isGitRepo && (
               <span className="sf-pill">
                 ⎇ {board.git.branch ?? 'HEAD'}
@@ -410,8 +467,14 @@ export const AppView: React.FC = () => {
                 : 'Point SprintForge at any local repository to store epics, sprints, user stories, and validation logs in Git-tracked Markdown files.'}
             </p>
             <div className="sf-row" style={{ justifyContent: 'center', marginTop: 14 }}>
-              <button className="sf-btn primary" onClick={() => setModal('workspace')}>
-                {board.workspacePath ? 'Initialize This Repo' : 'Open / Initialize Repository'}
+              <button
+                className="sf-btn primary"
+                onClick={() => setModal(board.workspacePath ? 'workspace' : 'repos_add')}
+              >
+                {board.workspacePath ? 'Initialize This Repo' : '+ Add Repository'}
+              </button>
+              <button className="sf-btn" onClick={() => setModal('repos')}>
+                Manage Repos
               </button>
             </div>
           </div>
@@ -1128,6 +1191,50 @@ export const AppView: React.FC = () => {
       )}
 
       {/* Modals */}
+      {(modal === 'repos' || modal === 'repos_add') && (
+        <ManageReposModal
+          workspaces={board.workspaces}
+          activeWorkspacePath={board.workspacePath}
+          initialMode={modal === 'repos_add' ? 'add' : 'list'}
+          busy={busy}
+          onClose={() => setModal(null)}
+          onSelectRepo={handleSelectRepo}
+          onAddRepo={async (args) => {
+            const res = await callTool('init_or_select_workspace', args);
+            if (res) {
+              resetRepoScopedUi();
+              showToast(`Added & initialized .backlog/ in ${args.workspacePath}`);
+              return true;
+            }
+            return false;
+          }}
+          onEditRepo={async (args) => {
+            const res = await callTool('app_update_workspace', args);
+            if (res) {
+              showToast(`Updated repository "${args.name}".`);
+              return true;
+            }
+            return false;
+          }}
+          onRemoveRepo={async (workspacePath) => {
+            const res = await callTool('app_remove_workspace', { workspacePath });
+            if (res) {
+              showToast('Removed repository from SprintForge.');
+              return true;
+            }
+            return false;
+          }}
+          onOpenSettings={async (workspacePath) => {
+            if (!board.workspacePath || board.workspacePath.toLowerCase() !== workspacePath.toLowerCase()) {
+              resetRepoScopedUi();
+              const res = await callTool<{ board?: BoardState }>('get_board_state', { workspacePath });
+              if (!res?.board?.config) return;
+            }
+            setModal('settings');
+          }}
+        />
+      )}
+
       {modal === 'workspace' && (
         <WorkspaceModal
           initialPath={board.workspacePath}
@@ -1135,6 +1242,7 @@ export const AppView: React.FC = () => {
           onSubmit={async (args) => {
             const res = await callTool('init_or_select_workspace', args);
             if (res) {
+              resetRepoScopedUi();
               setModal(null);
               showToast(`Initialized .backlog/ in ${args.workspacePath}`);
             }
@@ -1144,6 +1252,7 @@ export const AppView: React.FC = () => {
 
       {modal === 'settings' && board.config && (
         <SettingsModal
+          key={board.workspacePath}
           config={board.config}
           onClose={() => setModal(null)}
           onSave={async (patch) => {

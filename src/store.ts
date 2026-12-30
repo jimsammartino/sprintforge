@@ -219,21 +219,121 @@ export class BacklogStore {
     return reg.activeWorkspace;
   }
 
-  registerWorkspace(workspacePath: string, setActive = true): WorkspaceEntry {
+  registerWorkspace(workspacePath: string, setActive = true, customName?: string): WorkspaceEntry {
     const resolved = normalizePath(workspacePath);
     const reg = this.readRegistry();
+    const existingIdx = reg.workspaces.findIndex((w) => w.path.toLowerCase() === resolved.toLowerCase());
+    let resolvedName = customName?.trim();
+    if (!resolvedName && this.isInitialized(resolved)) {
+      try {
+        resolvedName = this.readConfig(resolved).projectName;
+      } catch {
+        // Fall back to existing name or folder basename
+      }
+    }
+    if (!resolvedName && existingIdx >= 0) {
+      resolvedName = reg.workspaces[existingIdx].name;
+    }
     const entry: WorkspaceEntry = {
       path: resolved,
-      name: path.basename(resolved) || resolved,
+      name: resolvedName || path.basename(resolved) || resolved,
       lastOpenedAt: nowIso(),
     };
-    const filtered = reg.workspaces.filter((w) => w.path.toLowerCase() !== resolved.toLowerCase());
-    reg.workspaces = [entry, ...filtered].slice(0, 20);
+    if (existingIdx >= 0) {
+      reg.workspaces[existingIdx] = entry;
+    } else {
+      reg.workspaces = [...reg.workspaces, entry].slice(-50);
+    }
     if (setActive) {
       reg.activeWorkspace = resolved;
     }
     this.writeRegistry(reg);
     return entry;
+  }
+
+  updateWorkspaceEntry(
+    originalPath: string,
+    updates: { path?: string; name?: string; initIfMissing?: boolean }
+  ): WorkspaceEntry {
+    const origResolved = normalizePath(originalPath);
+    const nextResolved = updates.path && updates.path.trim() ? normalizePath(updates.path.trim()) : origResolved;
+    const reg = this.readRegistry();
+    const idx = reg.workspaces.findIndex((w) => w.path.toLowerCase() === origResolved.toLowerCase());
+    if (idx < 0) {
+      throw new Error(`Repository is not registered in SprintForge: ${origResolved}`);
+    }
+
+    const pathChanged = nextResolved.toLowerCase() !== origResolved.toLowerCase();
+    if (pathChanged) {
+      if (!fs.existsSync(nextResolved)) {
+        throw new Error(`Repository directory does not exist: ${nextResolved}`);
+      }
+      const duplicate = reg.workspaces.some(
+        (w, i) => i !== idx && w.path.toLowerCase() === nextResolved.toLowerCase()
+      );
+      if (duplicate) {
+        throw new Error(`Repository is already registered: ${nextResolved}`);
+      }
+    }
+
+    const trimmedName = updates.name?.trim();
+    let finalName = trimmedName || reg.workspaces[idx].name || path.basename(nextResolved) || nextResolved;
+
+    if (fs.existsSync(nextResolved)) {
+      if (this.isInitialized(nextResolved)) {
+        if (trimmedName) {
+          const cfg = this.readConfig(nextResolved);
+          cfg.projectName = trimmedName;
+          this.writeConfig(nextResolved, cfg);
+        } else if (pathChanged) {
+          try {
+            finalName = this.readConfig(nextResolved).projectName || finalName;
+          } catch {
+            // Keep existing display name
+          }
+        }
+      } else if (updates.initIfMissing) {
+        const cfg = this.ensureBacklogInitialized(nextResolved, { projectName: trimmedName || undefined });
+        finalName = cfg.projectName;
+      }
+    }
+
+    const updated: WorkspaceEntry = {
+      path: nextResolved,
+      name: finalName,
+      lastOpenedAt: nowIso(),
+    };
+    reg.workspaces[idx] = updated;
+
+    if (reg.activeWorkspace && reg.activeWorkspace.toLowerCase() === origResolved.toLowerCase()) {
+      reg.activeWorkspace = nextResolved;
+    }
+
+    this.writeRegistry(reg);
+    return updated;
+  }
+
+  listEnrichedWorkspaces(): WorkspaceEntry[] {
+    const reg = this.readRegistry();
+    return reg.workspaces.map((w) => {
+      const exists = fs.existsSync(w.path);
+      const initialized = exists && this.isInitialized(w.path);
+      let name = w.name;
+      if (initialized) {
+        try {
+          const cfg = this.readConfig(w.path);
+          if (cfg.projectName) name = cfg.projectName;
+        } catch {
+          // Keep registry display name
+        }
+      }
+      return {
+        ...w,
+        name: name || path.basename(w.path) || w.path,
+        exists,
+        initialized,
+      };
+    });
   }
 
   removeWorkspaceFromRegistry(workspacePath: string): WorkspaceRegistry {
@@ -290,7 +390,7 @@ export class BacklogStore {
     return fs.existsSync(this.configPath(workspacePath));
   }
 
-  initWorkspace(
+  private ensureBacklogInitialized(
     workspacePath: string,
     opts?: {
       projectName?: string;
@@ -350,7 +450,27 @@ export class BacklogStore {
     }
 
     this.writeConfig(resolved, config);
-    this.registerWorkspace(resolved, true);
+    return config;
+  }
+
+  initWorkspace(
+    workspacePath: string,
+    opts?: {
+      projectName?: string;
+      gitStrategy?: GitStrategy;
+      defaultBaseBranch?: string;
+      buildCommand?: string;
+      testCommand?: string;
+      deployCommand?: string;
+      versionFile?: string;
+      tagPrefix?: string;
+      maxReviewIterations?: number;
+      dailyProgressReportRecipients?: string[];
+    }
+  ): ProjectConfig {
+    const resolved = normalizePath(workspacePath);
+    const config = this.ensureBacklogInitialized(resolved, opts);
+    this.registerWorkspace(resolved, true, config.projectName);
     return config;
   }
 
@@ -418,6 +538,15 @@ export class BacklogStore {
       cfg.dailyProgressReportRecipients = normalizeRecipients(patch.dailyProgressReportRecipients);
     }
     this.writeConfig(workspacePath, cfg);
+    if (patch.projectName !== undefined) {
+      const resolved = normalizePath(workspacePath);
+      const reg = this.readRegistry();
+      const existing = reg.workspaces.find((w) => w.path.toLowerCase() === resolved.toLowerCase());
+      if (existing) {
+        existing.name = cfg.projectName;
+        this.writeRegistry(reg);
+      }
+    }
     return cfg;
   }
 
@@ -1375,7 +1504,7 @@ export class BacklogStore {
   // ------ Full Board Snapshot ------
 
   getBoardState(explicitWorkspace?: string): BoardState {
-    const reg = this.readRegistry();
+    const workspaces = this.listEnrichedWorkspaces();
     const workspacePath = this.resolveWorkspace(explicitWorkspace);
     if (!workspacePath || !fs.existsSync(workspacePath)) {
       return {
@@ -1386,7 +1515,7 @@ export class BacklogStore {
         stories: [],
         queue: [],
         recentRuns: [],
-        workspaces: reg.workspaces,
+        workspaces,
       };
     }
 
@@ -1402,7 +1531,7 @@ export class BacklogStore {
         stories: [],
         queue: [],
         recentRuns: [],
-        workspaces: reg.workspaces,
+        workspaces,
       };
     }
 
@@ -1443,7 +1572,7 @@ export class BacklogStore {
       stories,
       queue,
       recentRuns,
-      workspaces: reg.workspaces,
+      workspaces,
     };
   }
 }
