@@ -1,4 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  STORY_MODEL_OPTIONS,
+  STORY_THINKING_OPTIONS,
+  formatModelLabel,
+  formatThinkingLabel,
+} from '../../../src/models';
 import type {
   AcceptanceCriterion,
   BoardState,
@@ -6,8 +12,9 @@ import type {
   PipelineStage,
   Priority,
   Story,
+  StoryModelSetting,
   StoryStatus,
-  ThinkingLevel,
+  StoryThinkingLevel,
 } from '../../../src/types';
 import type { GeneratableArtifactType } from '../prompts';
 
@@ -75,13 +82,6 @@ const STATUSES: StoryStatus[] = [
 
 const PRIORITIES: Priority[] = ['low', 'medium', 'high', 'critical'];
 
-const THINKING_LEVELS: Array<{ value: ThinkingLevel; label: string }> = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'xhigh', label: 'Extra High' },
-];
-
 const PIPELINE_STEPS: Array<{ key: PipelineStage; label: string }> = [
   { key: 'git_branch', label: '1. Branch' },
   { key: 'planning', label: '2. Plan' },
@@ -129,7 +129,8 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   const [description, setDescription] = useState(story.description);
   const [status, setStatus] = useState<StoryStatus>(story.status);
   const [priority, setPriority] = useState<Priority>(story.priority);
-  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(story.thinkingLevel ?? 'high');
+  const [model, setModel] = useState<StoryModelSetting>(story.model ?? 'repo_default');
+  const [thinkingLevel, setThinkingLevel] = useState<StoryThinkingLevel>(story.thinkingLevel ?? 'repo_default');
   const [epicId, setEpicId] = useState(story.epicId ?? '');
   const [sprintId, setSprintId] = useState(story.sprintId ?? '');
   const [points, setPoints] = useState(story.points !== undefined ? String(story.points) : '');
@@ -164,7 +165,8 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
     setDescription(story.description);
     setStatus(story.status);
     setPriority(story.priority);
-    setThinkingLevel(story.thinkingLevel ?? 'high');
+    setModel(story.model ?? 'repo_default');
+    setThinkingLevel(story.thinkingLevel ?? 'repo_default');
     setEpicId(story.epicId ?? '');
     setSprintId(story.sprintId ?? '');
     setPoints(story.points !== undefined ? String(story.points) : '');
@@ -205,6 +207,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
       description,
       status,
       priority,
+      model,
       thinkingLevel,
       epicId: epicId || null,
       sprintId: sprintId || null,
@@ -423,21 +426,43 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
             </div>
           </div>
 
+          <div className="sf-field">
+            <label className="sf-label">Model</label>
+            <select
+              className="sf-select"
+              value={model}
+              onChange={(e) => setModel(e.target.value as StoryModelSetting)}
+            >
+              {STORY_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {model === 'repo_default' && board.config && (
+              <div className="sf-field-hint">Repo default: {formatModelLabel(board.config.model)}</div>
+            )}
+          </div>
+
+          <div className="sf-field">
+            <label className="sf-label">Thinking Level</label>
+            <select
+              className="sf-select"
+              value={thinkingLevel}
+              onChange={(e) => setThinkingLevel(e.target.value as StoryThinkingLevel)}
+            >
+              {STORY_THINKING_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {thinkingLevel === 'repo_default' && board.config && (
+              <div className="sf-field-hint">Repo default: {formatThinkingLabel(board.config.thinkingLevel)}</div>
+            )}
+          </div>
+
           <div className="sf-grid-2">
-            <div className="sf-field">
-              <label className="sf-label">Thinking Level (Gemini)</label>
-              <select
-                className="sf-select"
-                value={thinkingLevel}
-                onChange={(e) => setThinkingLevel(e.target.value as ThinkingLevel)}
-              >
-                {THINKING_LEVELS.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </div>
             <div className="sf-field">
               <label className="sf-label">Story Points</label>
               <input
@@ -450,18 +475,17 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
                 placeholder="e.g. 3"
               />
             </div>
-          </div>
-
-          <div className="sf-field">
-            <label className="sf-label">Feature Branch Setup</label>
-            <div className="sf-row">
-              <button
-                className="sf-btn sm"
-                disabled={busy}
-                onClick={() => onPrepareGit(story.id, effectiveGitStrategy === 'git_worktree' ? 'git_worktree' : 'feature_branch')}
-              >
-                Create Branch ({effectiveGitStrategy === 'git_worktree' ? 'worktree' : 'feature_branch'})
-              </button>
+            <div className="sf-field">
+              <label className="sf-label">Feature Branch Setup</label>
+              <div className="sf-row">
+                <button
+                  className="sf-btn sm"
+                  disabled={busy}
+                  onClick={() => onPrepareGit(story.id, effectiveGitStrategy === 'git_worktree' ? 'git_worktree' : 'feature_branch')}
+                >
+                  Create Branch ({effectiveGitStrategy === 'git_worktree' ? 'worktree' : 'feature_branch'})
+                </button>
+              </div>
             </div>
           </div>
 

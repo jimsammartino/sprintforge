@@ -14,12 +14,16 @@ When working on any Epic, Sprint, or User Story tracked by SprintForge:
   Wireframe), launch `story-artifact-generator` via `invoke_subagent`, attach
   the resulting file via `add_story_artifact` (`generated: true`), and call
   `open_board`.
-- Whenever a queued User Story is processed, honor its `thinkingLevel`
-  (`low` -> `(Low)`, `medium` -> `(Medium)`, `high` -> `(High)` default,
-  `xhigh` -> `(XHigh)`) by passing the corresponding Gemini Thinking `Model`
-  variant on every `invoke_subagent` call, and strictly follow the
-  `sprintforge-execute` multi-agent pipeline in order, waiting for each agent
-  to finish before proceeding:
+- Whenever a queued User Story is processed, honor both its `model` and
+  `thinkingLevel` settings by resolving `"repo_default"` (`<Use Repo default>`)
+  against the Repo's `config.model` / `config.thinkingLevel` (and honoring
+  `"conversation_default"` (`<Use Conversation default>`) by inheriting the
+  active conversation's model family / thinking tier, with `Gemini Carbon`
+  falling back from `(XHigh)` to `(High)`). Pass the resolved `Model` (or omit
+  `Model` when both resolve to `"conversation_default"`) on every
+  `invoke_subagent` call, and strictly follow the `sprintforge-execute`
+  multi-agent pipeline in order, waiting for each agent to finish before
+  proceeding:
   1. Create a new Git feature branch named for the User Story (`prepare_story_git`).
   2. **Planner Agent** (`story-planner`) writes the execution plan (`save_story_plan`).
   3. **Verifier Agent** (`story-verifier`, Plan Review) audits the plan for

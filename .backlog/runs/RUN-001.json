@@ -1,0 +1,16 @@
+{
+  "id": "RUN-001",
+  "storyId": "STORY-001",
+  "kind": "plan",
+  "status": "passed",
+  "actor": "story-planner",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "3bdb48b9-60fc-44ad-9bab-fec5a5781f00",
+  "gitBranch": "story/story-001-model-setting-for-user-stories-and-repo-le",
+  "summary": "Drafted comprehensive file-by-file execution plan for STORY-001 covering types, shared model resolution module, store, server schemas, all User Story and Repo UI dropdowns, execution prompts, plugin skills/rules, and E2E tests.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-30T22:36:56.752Z",
+  "finishedAt": "2026-12-30T22:36:56.752Z"
+}
