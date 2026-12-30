@@ -1,12 +1,23 @@
 import React, { useState } from 'react';
+import {
+  REPO_MODEL_OPTIONS,
+  REPO_THINKING_OPTIONS,
+  STORY_MODEL_OPTIONS,
+  STORY_THINKING_OPTIONS,
+  formatModelLabel,
+  formatThinkingLabel,
+} from '../../../src/models';
 import type {
   Epic,
   GitStrategy,
   Priority,
   ProjectConfig,
+  RepoModelSetting,
+  RepoThinkingLevel,
   Sprint,
+  StoryModelSetting,
   StoryStatus,
-  ThinkingLevel,
+  StoryThinkingLevel,
   WorkspaceEntry,
 } from '../../../src/types';
 
@@ -22,6 +33,8 @@ export const ManageReposModal: React.FC<{
     projectName?: string;
     gitStrategy: GitStrategy;
     defaultBaseBranch?: string;
+    model: RepoModelSetting;
+    thinkingLevel: RepoThinkingLevel;
     buildCommand: string;
     testCommand: string;
     deployCommand: string;
@@ -31,6 +44,8 @@ export const ManageReposModal: React.FC<{
     workspacePath: string;
     name: string;
     initIfMissing: boolean;
+    model?: RepoModelSetting;
+    thinkingLevel?: RepoThinkingLevel;
   }) => Promise<boolean>;
   onRemoveRepo: (workspacePath: string) => Promise<boolean>;
   onOpenSettings: (workspacePath: string) => Promise<void>;
@@ -54,6 +69,8 @@ export const ManageReposModal: React.FC<{
   const [addProjectName, setAddProjectName] = useState('');
   const [addGitStrategy, setAddGitStrategy] = useState<GitStrategy>('feature_branch');
   const [addBaseBranch, setAddBaseBranch] = useState('');
+  const [addModel, setAddModel] = useState<RepoModelSetting>('conversation_default');
+  const [addThinkingLevel, setAddThinkingLevel] = useState<RepoThinkingLevel>('conversation_default');
   const [addBuildCommand, setAddBuildCommand] = useState('');
   const [addTestCommand, setAddTestCommand] = useState('');
   const [addDeployCommand, setAddDeployCommand] = useState('');
@@ -63,6 +80,8 @@ export const ManageReposModal: React.FC<{
   const [editName, setEditName] = useState('');
   const [editPath, setEditPath] = useState('');
   const [editInitIfMissing, setEditInitIfMissing] = useState(true);
+  const [editModel, setEditModel] = useState<RepoModelSetting>('conversation_default');
+  const [editThinkingLevel, setEditThinkingLevel] = useState<RepoThinkingLevel>('conversation_default');
 
   const isSamePath = (a?: string, b?: string) =>
     Boolean(a && b && a.toLowerCase() === b.toLowerCase());
@@ -73,6 +92,8 @@ export const ManageReposModal: React.FC<{
     setAddProjectName('');
     setAddGitStrategy('feature_branch');
     setAddBaseBranch('');
+    setAddModel('conversation_default');
+    setAddThinkingLevel('conversation_default');
     setAddBuildCommand('');
     setAddTestCommand('');
     setAddDeployCommand('');
@@ -85,6 +106,8 @@ export const ManageReposModal: React.FC<{
     setEditName(repo.name);
     setEditPath(repo.path);
     setEditInitIfMissing(true);
+    setEditModel(repo.model ?? 'conversation_default');
+    setEditThinkingLevel(repo.thinkingLevel ?? 'conversation_default');
     setMode('edit');
   };
 
@@ -270,6 +293,34 @@ export const ManageReposModal: React.FC<{
                 </div>
               </div>
               <div className="sf-field">
+                <label className="sf-label">Model</label>
+                <select
+                  className="sf-select"
+                  value={addModel}
+                  onChange={(e) => setAddModel(e.target.value as RepoModelSetting)}
+                >
+                  {REPO_MODEL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Thinking Level</label>
+                <select
+                  className="sf-select"
+                  value={addThinkingLevel}
+                  onChange={(e) => setAddThinkingLevel(e.target.value as RepoThinkingLevel)}
+                >
+                  {REPO_THINKING_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sf-field">
                 <label className="sf-label">Default Build Command (optional)</label>
                 <input
                   className="sf-input"
@@ -316,6 +367,8 @@ export const ManageReposModal: React.FC<{
                       projectName: addProjectName.trim() || undefined,
                       gitStrategy: addGitStrategy,
                       defaultBaseBranch: addBaseBranch.trim() || undefined,
+                      model: addModel,
+                      thinkingLevel: addThinkingLevel,
                       buildCommand: addBuildCommand.trim(),
                       testCommand: addTestCommand.trim(),
                       deployCommand: addDeployCommand.trim(),
@@ -374,6 +427,41 @@ export const ManageReposModal: React.FC<{
                   <span>Initialize .backlog/ files automatically if missing at this path</span>
                 </label>
               </div>
+              <div className="sf-field">
+                <label className="sf-label">Model</label>
+                <select
+                  className="sf-select"
+                  disabled={!editingRepo.initialized && !editInitIfMissing}
+                  value={editModel}
+                  onChange={(e) => setEditModel(e.target.value as RepoModelSetting)}
+                >
+                  {REPO_MODEL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Thinking Level</label>
+                <select
+                  className="sf-select"
+                  disabled={!editingRepo.initialized && !editInitIfMissing}
+                  value={editThinkingLevel}
+                  onChange={(e) => setEditThinkingLevel(e.target.value as RepoThinkingLevel)}
+                >
+                  {REPO_THINKING_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                {!editingRepo.initialized && !editInitIfMissing && (
+                  <div className="sf-field-hint">
+                    Enable .backlog/ initialization above to persist Repo-wide Model &amp; Thinking Level settings.
+                  </div>
+                )}
+              </div>
               {editingRepo.initialized && (
                 <div className="sf-settings-callout">
                   <span className="sf-muted">
@@ -399,11 +487,13 @@ export const ManageReposModal: React.FC<{
                   className="sf-btn primary sm"
                   disabled={busy || !editName.trim() || !editPath.trim()}
                   onClick={async () => {
+                    const canPersistConfig = Boolean(editingRepo.initialized || editInitIfMissing);
                     const ok = await onEditRepo({
                       originalPath: editingRepo.path,
                       workspacePath: editPath.trim(),
                       name: editName.trim(),
                       initIfMissing: editInitIfMissing,
+                      ...(canPersistConfig ? { model: editModel, thinkingLevel: editThinkingLevel } : {}),
                     });
                     if (ok) {
                       setEditingRepo(null);
@@ -429,6 +519,8 @@ export const WorkspaceModal: React.FC<{
     workspacePath: string;
     projectName?: string;
     gitStrategy: GitStrategy;
+    model: RepoModelSetting;
+    thinkingLevel: RepoThinkingLevel;
     buildCommand: string;
     testCommand: string;
   }) => Promise<void>;
@@ -436,6 +528,8 @@ export const WorkspaceModal: React.FC<{
   const [workspacePath, setWorkspacePath] = useState(initialPath ?? '');
   const [projectName, setProjectName] = useState('');
   const [gitStrategy, setGitStrategy] = useState<GitStrategy>('feature_branch');
+  const [model, setModel] = useState<RepoModelSetting>('conversation_default');
+  const [thinkingLevel, setThinkingLevel] = useState<RepoThinkingLevel>('conversation_default');
   const [buildCommand, setBuildCommand] = useState('');
   const [testCommand, setTestCommand] = useState('');
 
@@ -480,6 +574,34 @@ export const WorkspaceModal: React.FC<{
             </select>
           </div>
           <div className="sf-field">
+            <label className="sf-label">Model</label>
+            <select
+              className="sf-select"
+              value={model}
+              onChange={(e) => setModel(e.target.value as RepoModelSetting)}
+            >
+              {REPO_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Thinking Level</label>
+            <select
+              className="sf-select"
+              value={thinkingLevel}
+              onChange={(e) => setThinkingLevel(e.target.value as RepoThinkingLevel)}
+            >
+              {REPO_THINKING_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sf-field">
             <label className="sf-label">Default Build Command (optional)</label>
             <input
               className="sf-input"
@@ -512,6 +634,8 @@ export const WorkspaceModal: React.FC<{
                   workspacePath: workspacePath.trim(),
                   projectName: projectName.trim() || undefined,
                   gitStrategy,
+                  model,
+                  thinkingLevel,
                   buildCommand: buildCommand.trim(),
                   testCommand: testCommand.trim(),
                 })
@@ -533,6 +657,8 @@ export const SettingsModal: React.FC<{
     projectName: string;
     gitStrategy: GitStrategy;
     defaultBaseBranch: string;
+    model: RepoModelSetting;
+    thinkingLevel: RepoThinkingLevel;
     buildCommand: string;
     testCommand: string;
     deployCommand: string;
@@ -545,6 +671,10 @@ export const SettingsModal: React.FC<{
   const [projectName, setProjectName] = useState(config.projectName);
   const [gitStrategy, setGitStrategy] = useState<GitStrategy>(config.gitStrategy);
   const [defaultBaseBranch, setDefaultBaseBranch] = useState(config.defaultBaseBranch ?? 'main');
+  const [model, setModel] = useState<RepoModelSetting>(config.model ?? 'conversation_default');
+  const [thinkingLevel, setThinkingLevel] = useState<RepoThinkingLevel>(
+    config.thinkingLevel ?? 'conversation_default'
+  );
   const [buildCommand, setBuildCommand] = useState(config.buildCommand);
   const [testCommand, setTestCommand] = useState(config.testCommand);
   const [deployCommand, setDeployCommand] = useState(config.deployCommand ?? '');
@@ -591,6 +721,34 @@ export const SettingsModal: React.FC<{
                 placeholder="main"
               />
             </div>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Model</label>
+            <select
+              className="sf-select"
+              value={model}
+              onChange={(e) => setModel(e.target.value as RepoModelSetting)}
+            >
+              {REPO_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Thinking Level</label>
+            <select
+              className="sf-select"
+              value={thinkingLevel}
+              onChange={(e) => setThinkingLevel(e.target.value as RepoThinkingLevel)}
+            >
+              {REPO_THINKING_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="sf-field">
             <label className="sf-label">Build Command (Build Agent)</label>
@@ -675,6 +833,8 @@ export const SettingsModal: React.FC<{
                   projectName: projectName.trim() || config.projectName,
                   gitStrategy,
                   defaultBaseBranch: defaultBaseBranch.trim() || 'main',
+                  model,
+                  thinkingLevel,
                   buildCommand: buildCommand.trim(),
                   testCommand: testCommand.trim(),
                   deployCommand: deployCommand.trim(),
@@ -880,6 +1040,7 @@ export const CreateSprintModal: React.FC<{
 export const CreateStoryModal: React.FC<{
   epics: Epic[];
   sprints: Sprint[];
+  repoConfig?: ProjectConfig;
   defaultEpicId?: string;
   defaultSprintId?: string;
   onClose: () => void;
@@ -890,17 +1051,19 @@ export const CreateStoryModal: React.FC<{
     sprintId?: string;
     status: StoryStatus;
     priority: Priority;
-    thinkingLevel: ThinkingLevel;
+    model: StoryModelSetting;
+    thinkingLevel: StoryThinkingLevel;
     acceptanceCriteria: string[];
   }) => Promise<void>;
-}> = ({ epics, sprints, defaultEpicId, defaultSprintId, onClose, onCreate }) => {
+}> = ({ epics, sprints, repoConfig, defaultEpicId, defaultSprintId, onClose, onCreate }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [epicId, setEpicId] = useState(defaultEpicId ?? '');
   const [sprintId, setSprintId] = useState(defaultSprintId ?? '');
   const [status, setStatus] = useState<StoryStatus>('draft');
   const [priority, setPriority] = useState<Priority>('medium');
-  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>('high');
+  const [model, setModel] = useState<StoryModelSetting>('repo_default');
+  const [thinkingLevel, setThinkingLevel] = useState<StoryThinkingLevel>('repo_default');
   const [criteriaText, setCriteriaText] = useState('');
 
   return (
@@ -966,17 +1129,38 @@ export const CreateStoryModal: React.FC<{
             </div>
           </div>
           <div className="sf-field">
-            <label className="sf-label">Thinking Level (Gemini)</label>
+            <label className="sf-label">Model</label>
+            <select
+              className="sf-select"
+              value={model}
+              onChange={(e) => setModel(e.target.value as StoryModelSetting)}
+            >
+              {STORY_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {model === 'repo_default' && repoConfig && (
+              <div className="sf-field-hint">Repo default: {formatModelLabel(repoConfig.model)}</div>
+            )}
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Thinking Level</label>
             <select
               className="sf-select"
               value={thinkingLevel}
-              onChange={(e) => setThinkingLevel(e.target.value as ThinkingLevel)}
+              onChange={(e) => setThinkingLevel(e.target.value as StoryThinkingLevel)}
             >
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High (Default)</option>
-              <option value="xhigh">Extra High</option>
+              {STORY_THINKING_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
+            {thinkingLevel === 'repo_default' && repoConfig && (
+              <div className="sf-field-hint">Repo default: {formatThinkingLabel(repoConfig.thinkingLevel)}</div>
+            )}
           </div>
           <div className="sf-field">
             <label className="sf-label">Description</label>
@@ -1016,6 +1200,7 @@ export const CreateStoryModal: React.FC<{
                   sprintId: sprintId || undefined,
                   status,
                   priority,
+                  model,
                   thinkingLevel,
                   acceptanceCriteria: criteriaText
                     .split(/\r?\n/)

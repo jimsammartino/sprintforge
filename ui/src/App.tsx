@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
 import type { McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
-import type { BoardState, Epic, ExecutionRun, GitStrategy, Sprint, Story, StoryStatus, ThinkingLevel } from '../../src/types';
+import { resolveStoryModelConfig, formatModelLabel, formatThinkingLabel } from '../../src/models';
+import type { BoardState, Epic, ExecutionRun, GitStrategy, ProjectConfig, Sprint, Story, StoryStatus } from '../../src/types';
 import {
   CreateEpicModal,
   CreateSprintModal,
@@ -49,18 +50,36 @@ const BOARD_COLUMNS: Array<{ status: StoryStatus; label: string }> = [
   { status: 'blocked', label: 'Blocked' },
 ];
 
-function thinkingLabel(level?: ThinkingLevel): string {
-  switch (level) {
-    case 'low':
-      return 'Low';
-    case 'medium':
-      return 'Medium';
-    case 'xhigh':
-      return 'Extra High';
-    case 'high':
-    default:
-      return 'High';
-  }
+function storyModelBadge(
+  story: Story,
+  config?: ProjectConfig
+): { text: string; title: string } {
+  const resolved = resolveStoryModelConfig(story, config);
+  const text =
+    resolved.storyModel !== 'repo_default'
+      ? formatModelLabel(resolved.storyModel)
+      : `Repo (${resolved.effectiveModel === 'conversation_default' ? 'Conv.' : resolved.effectiveModel})`;
+  const title =
+    resolved.storyModel === 'repo_default'
+      ? `Model: ${formatModelLabel(resolved.storyModel)} → effective: ${formatModelLabel(resolved.effectiveModel)}`
+      : `Model: ${formatModelLabel(resolved.storyModel)}`;
+  return { text, title };
+}
+
+function storyThinkingBadge(
+  story: Story,
+  config?: ProjectConfig
+): { text: string; title: string } {
+  const resolved = resolveStoryModelConfig(story, config);
+  const text =
+    resolved.storyThinkingLevel !== 'repo_default'
+      ? formatThinkingLabel(resolved.storyThinkingLevel)
+      : `Repo (${resolved.effectiveThinkingLevel === 'conversation_default' ? 'Conv.' : formatThinkingLabel(resolved.effectiveThinkingLevel)})`;
+  const title =
+    resolved.storyThinkingLevel === 'repo_default'
+      ? `Thinking Level: ${formatThinkingLabel(resolved.storyThinkingLevel)} → effective: ${formatThinkingLabel(resolved.effectiveThinkingLevel)}`
+      : `Thinking Level: ${formatThinkingLabel(resolved.storyThinkingLevel)}`;
+  return { text, title };
 }
 
 function toFileUri(filePath: string): string {
@@ -278,10 +297,20 @@ export const AppView: React.FC = () => {
   const handleAttachStoryContext = useCallback(
     async (story: Story) => {
       if (!app || !canUpdateContext || !board) return;
+      const resolved = resolveStoryModelConfig(story, board.config);
+      const modelSummary = `${formatModelLabel(resolved.storyModel)}${
+        resolved.storyModel === 'repo_default' ? ` (effective: ${formatModelLabel(resolved.effectiveModel)})` : ''
+      }`;
+      const thinkingSummary = `${formatThinkingLabel(resolved.storyThinkingLevel)}${
+        resolved.storyThinkingLevel === 'repo_default'
+          ? ` (effective: ${formatThinkingLabel(resolved.effectiveThinkingLevel)})`
+          : ''
+      }`;
       const summary = [
         `SprintForge Story ${story.id}: ${story.title}`,
         `Workspace: ${board.workspacePath}`,
         `Status: ${story.status} | Priority: ${story.priority}`,
+        `Model: ${modelSummary} | Thinking Level: ${thinkingSummary}${resolved.subagentModel ? ` | Subagent Model: ${resolved.subagentModel}` : ''}`,
         story.description ? `Description:\n${story.description}` : '',
         story.artifacts && story.artifacts.length > 0
           ? `Attached Artifacts:\n${story.artifacts.map((a) => `- [${a.id}] ${a.name}: ${a.filePath}`).join('\n')}`
@@ -574,6 +603,8 @@ export const AppView: React.FC = () => {
                           colStories.map((story) => {
                             const met = story.acceptanceCriteria.filter((c) => c.met).length;
                             const total = story.acceptanceCriteria.length;
+                            const mBadge = storyModelBadge(story, board.config);
+                            const tBadge = storyThinkingBadge(story, board.config);
                             return (
                               <div
                                 key={story.id}
@@ -601,8 +632,11 @@ export const AppView: React.FC = () => {
                                 <div className="sf-card-meta">
                                   {story.epicId && <span className="sf-pill">{story.epicId}</span>}
                                   {story.sprintId && <span className="sf-pill info">{story.sprintId}</span>}
-                                  <span className="sf-pill" title="Gemini Thinking level">
-                                    🧠 {thinkingLabel(story.thinkingLevel)}
+                                  <span className="sf-pill" title={mBadge.title}>
+                                    🤖 {mBadge.text}
+                                  </span>
+                                  <span className="sf-pill" title={tBadge.title}>
+                                    🧠 {tBadge.text}
                                   </span>
                                   {story.pipelineStage && story.pipelineStage !== 'idle' && (
                                     <span
@@ -881,7 +915,10 @@ export const AppView: React.FC = () => {
                   </div>
                 ) : (
                   <div className="sf-list">
-                    {board.queue.map((story, idx) => (
+                    {board.queue.map((story, idx) => {
+                      const mBadge = storyModelBadge(story, board.config);
+                      const tBadge = storyThinkingBadge(story, board.config);
+                      return (
                       <div key={story.id} className="sf-queue-item">
                         <div className="sf-row" style={{ flex: 1, minWidth: 220 }}>
                           <span className="sf-queue-num">{idx + 1}</span>
@@ -894,8 +931,11 @@ export const AppView: React.FC = () => {
                             </div>
                             <div className="sf-card-meta" style={{ marginTop: 3 }}>
                               <span className="sf-pill">{story.priority}</span>
-                              <span className="sf-pill" title="Gemini Thinking level">
-                                🧠 {thinkingLabel(story.thinkingLevel)}
+                              <span className="sf-pill" title={mBadge.title}>
+                                🤖 {mBadge.text}
+                              </span>
+                              <span className="sf-pill" title={tBadge.title}>
+                                🧠 {tBadge.text}
                               </span>
                               <span className="sf-pill info">Git: {effectiveGitStrategy(story)}</span>
                               {story.sprintId && <span className="sf-pill">{story.sprintId}</span>}
@@ -952,7 +992,8 @@ export const AppView: React.FC = () => {
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1298,6 +1339,7 @@ export const AppView: React.FC = () => {
         <CreateStoryModal
           epics={board.epics}
           sprints={board.sprints}
+          repoConfig={board.config}
           defaultEpicId={filterEpicId || undefined}
           defaultSprintId={filterSprintId || undefined}
           onClose={() => setModal(null)}

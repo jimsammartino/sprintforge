@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import { inspectGit } from './git.js';
+import {
+  isRepoModelSetting,
+  isRepoThinkingLevel,
+  isStoryModelSetting,
+  isStoryThinkingLevel,
+  resolveStoryModelConfig,
+} from './models.js';
 import type {
   AcceptanceCriterion,
   ArtifactKind,
@@ -18,13 +25,17 @@ import type {
   PipelineStage,
   Priority,
   ProjectConfig,
+  RepoModelSetting,
+  RepoThinkingLevel,
+  ResolvedStoryModelConfig,
   RunSummary,
   Sprint,
   SprintStatus,
   Story,
   StoryArtifact,
+  StoryModelSetting,
   StoryStatus,
-  ThinkingLevel,
+  StoryThinkingLevel,
   ValidationCheckResult,
   WorkspaceEntry,
   WorkspaceRegistry,
@@ -253,7 +264,13 @@ export class BacklogStore {
 
   updateWorkspaceEntry(
     originalPath: string,
-    updates: { path?: string; name?: string; initIfMissing?: boolean }
+    updates: {
+      path?: string;
+      name?: string;
+      initIfMissing?: boolean;
+      model?: RepoModelSetting;
+      thinkingLevel?: RepoThinkingLevel;
+    }
   ): WorkspaceEntry {
     const origResolved = normalizePath(originalPath);
     const nextResolved = updates.path && updates.path.trim() ? normalizePath(updates.path.trim()) : origResolved;
@@ -281,9 +298,21 @@ export class BacklogStore {
 
     if (fs.existsSync(nextResolved)) {
       if (this.isInitialized(nextResolved)) {
-        if (trimmedName) {
+        const hasConfigUpdates =
+          Boolean(trimmedName) || updates.model !== undefined || updates.thinkingLevel !== undefined;
+        if (hasConfigUpdates) {
           const cfg = this.readConfig(nextResolved);
-          cfg.projectName = trimmedName;
+          if (trimmedName) {
+            cfg.projectName = trimmedName;
+          } else if (pathChanged) {
+            finalName = cfg.projectName || finalName;
+          }
+          if (updates.model !== undefined) {
+            cfg.model = updates.model;
+          }
+          if (updates.thinkingLevel !== undefined) {
+            cfg.thinkingLevel = updates.thinkingLevel;
+          }
           this.writeConfig(nextResolved, cfg);
         } else if (pathChanged) {
           try {
@@ -293,7 +322,11 @@ export class BacklogStore {
           }
         }
       } else if (updates.initIfMissing) {
-        const cfg = this.ensureBacklogInitialized(nextResolved, { projectName: trimmedName || undefined });
+        const cfg = this.ensureBacklogInitialized(nextResolved, {
+          projectName: trimmedName || undefined,
+          model: updates.model,
+          thinkingLevel: updates.thinkingLevel,
+        });
         finalName = cfg.projectName;
       }
     }
@@ -319,12 +352,16 @@ export class BacklogStore {
       const exists = fs.existsSync(w.path);
       const initialized = exists && this.isInitialized(w.path);
       let name = w.name;
+      let model: RepoModelSetting = 'conversation_default';
+      let thinkingLevel: RepoThinkingLevel = 'conversation_default';
       if (initialized) {
         try {
           const cfg = this.readConfig(w.path);
           if (cfg.projectName) name = cfg.projectName;
+          model = cfg.model;
+          thinkingLevel = cfg.thinkingLevel;
         } catch {
-          // Keep registry display name
+          // Keep registry display name and defaults
         }
       }
       return {
@@ -332,6 +369,8 @@ export class BacklogStore {
         name: name || path.basename(w.path) || w.path,
         exists,
         initialized,
+        model,
+        thinkingLevel,
       };
     });
   }
@@ -396,6 +435,8 @@ export class BacklogStore {
       projectName?: string;
       gitStrategy?: GitStrategy;
       defaultBaseBranch?: string;
+      model?: RepoModelSetting;
+      thinkingLevel?: RepoThinkingLevel;
       buildCommand?: string;
       testCommand?: string;
       deployCommand?: string;
@@ -422,6 +463,8 @@ export class BacklogStore {
       if (opts?.projectName !== undefined) config.projectName = opts.projectName;
       if (opts?.gitStrategy !== undefined) config.gitStrategy = opts.gitStrategy;
       if (opts?.defaultBaseBranch !== undefined) config.defaultBaseBranch = opts.defaultBaseBranch || undefined;
+      if (opts?.model !== undefined) config.model = opts.model;
+      if (opts?.thinkingLevel !== undefined) config.thinkingLevel = opts.thinkingLevel;
       if (opts?.buildCommand !== undefined) config.buildCommand = opts.buildCommand;
       if (opts?.testCommand !== undefined) config.testCommand = opts.testCommand;
       if (opts?.deployCommand !== undefined) config.deployCommand = opts.deployCommand;
@@ -438,6 +481,8 @@ export class BacklogStore {
         projectName: opts?.projectName || path.basename(resolved),
         gitStrategy: opts?.gitStrategy || 'feature_branch',
         defaultBaseBranch: opts?.defaultBaseBranch || gitInfo.branch || 'main',
+        model: opts?.model ?? 'conversation_default',
+        thinkingLevel: opts?.thinkingLevel ?? 'conversation_default',
         buildCommand: opts?.buildCommand ?? '',
         testCommand: opts?.testCommand ?? '',
         deployCommand: opts?.deployCommand ?? '',
@@ -459,6 +504,8 @@ export class BacklogStore {
       projectName?: string;
       gitStrategy?: GitStrategy;
       defaultBaseBranch?: string;
+      model?: RepoModelSetting;
+      thinkingLevel?: RepoThinkingLevel;
       buildCommand?: string;
       testCommand?: string;
       deployCommand?: string;
@@ -485,6 +532,8 @@ export class BacklogStore {
       projectName: raw.projectName || path.basename(normalizePath(workspacePath)),
       gitStrategy: raw.gitStrategy || 'feature_branch',
       defaultBaseBranch: raw.defaultBaseBranch,
+      model: isRepoModelSetting(raw.model) ? raw.model : 'conversation_default',
+      thinkingLevel: isRepoThinkingLevel(raw.thinkingLevel) ? raw.thinkingLevel : 'conversation_default',
       buildCommand: raw.buildCommand ?? '',
       testCommand: raw.testCommand ?? '',
       deployCommand: raw.deployCommand ?? '',
@@ -514,6 +563,8 @@ export class BacklogStore {
         | 'projectName'
         | 'gitStrategy'
         | 'defaultBaseBranch'
+        | 'model'
+        | 'thinkingLevel'
         | 'buildCommand'
         | 'testCommand'
         | 'deployCommand'
@@ -528,6 +579,8 @@ export class BacklogStore {
     if (patch.projectName !== undefined) cfg.projectName = patch.projectName;
     if (patch.gitStrategy !== undefined) cfg.gitStrategy = patch.gitStrategy;
     if (patch.defaultBaseBranch !== undefined) cfg.defaultBaseBranch = patch.defaultBaseBranch || undefined;
+    if (patch.model !== undefined) cfg.model = patch.model;
+    if (patch.thinkingLevel !== undefined) cfg.thinkingLevel = patch.thinkingLevel;
     if (patch.buildCommand !== undefined) cfg.buildCommand = patch.buildCommand;
     if (patch.testCommand !== undefined) cfg.testCommand = patch.testCommand;
     if (patch.deployCommand !== undefined) cfg.deployCommand = patch.deployCommand;
@@ -801,13 +854,8 @@ export class BacklogStore {
         status: (data.status as StoryStatus) ?? 'draft',
         pipelineStage: data.pipelineStage ? (String(data.pipelineStage) as PipelineStage) : undefined,
         priority: (data.priority as Priority) ?? 'medium',
-        thinkingLevel:
-          data.thinkingLevel === 'low' ||
-          data.thinkingLevel === 'medium' ||
-          data.thinkingLevel === 'high' ||
-          data.thinkingLevel === 'xhigh'
-            ? (data.thinkingLevel as ThinkingLevel)
-            : 'high',
+        model: isStoryModelSetting(data.model) ? data.model : 'repo_default',
+        thinkingLevel: isStoryThinkingLevel(data.thinkingLevel) ? data.thinkingLevel : 'repo_default',
         points: typeof data.points === 'number' ? data.points : undefined,
         queueOrder: typeof data.queueOrder === 'number' ? data.queueOrder : undefined,
         labels: Array.isArray(data.labels) ? data.labels.map(String) : [],
@@ -853,6 +901,11 @@ export class BacklogStore {
     return cfg.gitStrategy;
   }
 
+  getEffectiveModelConfig(workspacePath: string, story: Story): ResolvedStoryModelConfig {
+    const cfg = this.readConfig(workspacePath);
+    return resolveStoryModelConfig(story, cfg);
+  }
+
   saveStoryPlan(
     workspacePath: string,
     storyId: string,
@@ -888,7 +941,8 @@ export class BacklogStore {
       sprintId?: string;
       status?: StoryStatus;
       priority?: Priority;
-      thinkingLevel?: ThinkingLevel;
+      model?: StoryModelSetting;
+      thinkingLevel?: StoryThinkingLevel;
       points?: number;
       labels?: string[];
       acceptanceCriteria?: Array<string | { id?: string; text: string; met?: boolean; evidence?: string }>;
@@ -929,7 +983,8 @@ export class BacklogStore {
       status,
       pipelineStage: 'idle',
       priority: input.priority ?? 'medium',
-      thinkingLevel: input.thinkingLevel ?? 'high',
+      model: input.model ?? 'repo_default',
+      thinkingLevel: input.thinkingLevel ?? 'repo_default',
       points: input.points,
       queueOrder,
       labels: input.labels ?? [],
@@ -954,7 +1009,8 @@ export class BacklogStore {
       status?: StoryStatus;
       pipelineStage?: PipelineStage | null;
       priority?: Priority;
-      thinkingLevel?: ThinkingLevel;
+      model?: StoryModelSetting;
+      thinkingLevel?: StoryThinkingLevel;
       points?: number | null;
       labels?: string[];
       acceptanceCriteria?: Array<string | { id?: string; text: string; met?: boolean; evidence?: string }>;
@@ -1020,6 +1076,7 @@ export class BacklogStore {
       status: nextStatus,
       pipelineStage: patch.pipelineStage === null ? undefined : (patch.pipelineStage ?? existing.pipelineStage),
       priority: patch.priority ?? existing.priority,
+      model: patch.model ?? existing.model,
       thinkingLevel: patch.thinkingLevel ?? existing.thinkingLevel,
       points: patch.points === null ? undefined : (patch.points ?? existing.points),
       queueOrder,
@@ -1218,6 +1275,7 @@ export class BacklogStore {
         status: story.status,
         pipelineStage: story.pipelineStage,
         priority: story.priority,
+        model: story.model,
         thinkingLevel: story.thinkingLevel,
         points: story.points,
         queueOrder: story.queueOrder,

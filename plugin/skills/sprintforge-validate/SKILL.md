@@ -19,11 +19,15 @@ path, and project build/test commands.
 
 ## Step 2: Run Verifier Agent (Code Review Mode)
 
-Launch `invoke_subagent` with `TypeName: "story-verifier"` (setting `Model` to
-the Gemini Thinking variant matching `story.thinkingLevel`: `low` -> `(Low)`,
-`medium` -> `(Medium)`, `high` -> `(High)` default, `xhigh` -> `(XHigh)`) in
-**Code Review Mode** (passing all attached User Story artifacts alongside the
-story and plan) to audit the feature branch diff against:
+Resolve `story.model` and `story.thinkingLevel` against Repo defaults
+`config.model` and `config.thinkingLevel` (`"repo_default"` inherits the Repo
+setting; `"conversation_default"` inherits the active conversation's model
+family and/or thinking tier; `Gemini Carbon` with `xhigh` falls back to
+`(High)`). Launch `invoke_subagent` with `TypeName: "story-verifier"` (setting
+`Model` per those resolved settings, or omitting `Model` when both resolve to
+`"conversation_default"`) in **Code Review Mode** (passing all attached User
+Story artifacts alongside the story and plan) to audit the feature branch diff
+against:
 1. Potential bugs
 2. Violations of architecture, coding standards, or other markdown docs
 3. Inconsistencies with the User Story and acceptance criteria
@@ -35,7 +39,8 @@ Wait for it to finish and record its findings via `record_execution_run`
 ## Step 3: Run Build Agent / Deterministic Checks
 
 Call `run_validation_checks` (`kind: "build"`) or launch `story-builder` via
-`invoke_subagent` to verify the feature branch builds and passes tests cleanly.
+`invoke_subagent` (using the same resolved `Model` setting from Step 2) to
+verify the feature branch builds and passes tests cleanly.
 
 ## Step 4: Refresh Board & Report
 

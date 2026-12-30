@@ -18,23 +18,29 @@ feedback loop exceeds `maxReviewIterations` without resolving all issues, mark
 the story `blocked` (with `pipelineStage: "failed"` and a clear `blockerReason`),
 call `open_board`, and escalate to the developer.
 
-### Gemini Thinking Level Selection (Mandatory)
+### Gemini Model & Thinking Level Selection (Mandatory)
 
-Read `story.thinkingLevel` from the claimed/loaded User Story (defaults to
-`"high"` when absent). Map it to the matching Gemini model Thinking suffix for
-the active Gemini model family (for example `Gemini Neon`):
+Read `story.model` and `story.thinkingLevel` alongside Repo defaults `config.model`
+and `config.thinkingLevel` (or read `effectiveModelConfig` directly from
+`get_next_queued_story`):
 
-| `story.thinkingLevel` | UI Label | Gemini `invoke_subagent` `Model` Suffix | Example (`Gemini Neon`) |
-| :--- | :--- | :--- | :--- |
-| `low` | Low | `(Low)` | `Gemini Neon (Low)` |
-| `medium` | Medium | `(Medium)` | `Gemini Neon (Medium)` |
-| `high` *(default)* | High | `(High)` | `Gemini Neon (High)` |
-| `xhigh` | Extra High | `(XHigh)` *(fallback `(High)` if the active family has no XHigh tier)* | `Gemini Neon (XHigh)` |
+1. **Resolve `<Use Repo default>` (`"repo_default"`):**
+   - If `story.model === "repo_default"` (or absent), use `config.model` (defaults to `"conversation_default"`).
+   - If `story.thinkingLevel === "repo_default"` (or absent), use `config.thinkingLevel` (defaults to `"conversation_default"`).
+   - Model and Thinking Level resolve independently.
+2. **Resolve `<Use Conversation default>` (`"conversation_default"`):**
+   - `"conversation_default"` means inherit the active conversation's current Gemini model family and/or Thinking tier.
+3. **Available Gemini model families & Thinking suffixes:**
+   - Model families: `Gemini Neon`, `Gemini Carbon` *(no `(XHigh)` tier — fall back to `(High)` whenever `xhigh` is requested)*, `Gemini Helium`, `Gemini Hydrogen`.
+   - Thinking suffixes: `low` → `(Low)`, `medium` → `(Medium)`, `high` → `(High)`, `xhigh` → `(XHigh)`.
+4. **Apply the 4-case rule on EVERY `invoke_subagent` call** throughout Stages 2–5 (`story-planner`, `story-verifier`, `story-developer`, `story-builder`, `story-releaser`):
 
-Pass that exact `Model` value on **every `invoke_subagent` call** throughout
-Stages 2–5 (`story-planner`, `story-verifier`, `story-developer`,
-`story-builder`, `story-releaser`) because the user explicitly selected that
-Thinking level on the User Story.
+| `effectiveModel` | `effectiveThinkingLevel` | `invoke_subagent` `Model` Parameter |
+| :--- | :--- | :--- |
+| Concrete (e.g. `Gemini Helium`) | Concrete (e.g. `medium`) | Pass exact `"<effectiveModel> <suffix>"` (`effectiveModelConfig.subagentModel`, e.g. `Gemini Helium (Medium)`; if `Gemini Carbon` + `xhigh`, use `Gemini Carbon (High)`). |
+| Concrete (e.g. `Gemini Hydrogen`) | `conversation_default` | Pass `"<effectiveModel>"` paired with the active conversation's current Thinking tier suffix (e.g. `Gemini Hydrogen (High)`; if `Gemini Carbon` and conversation is `(XHigh)`, use `Gemini Carbon (High)`). |
+| `conversation_default` | Concrete (e.g. `high`) | Pass the active conversation's Gemini model family with `<suffix>` (e.g. `Gemini Neon (High)`; if the active family lacks `(XHigh)`, fall back to `(High)`). |
+| `conversation_default` | `conversation_default` | **Omit** the `Model` parameter (or inherit the active conversation's model and thinking level unchanged). |
 
 ---
 
@@ -60,7 +66,7 @@ Thinking level on the User Story.
 2. **Launch Planner Agent:** Call `invoke_subagent` with:
    - `TypeName: "story-planner"`
    - `Role: "Planner Agent"`
-   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt containing the story ID, title, description, acceptance criteria,
      **all attached User Story artifacts** (IDs, names, kinds, and file paths),
      working directory, and feature branch name.
@@ -71,7 +77,7 @@ Thinking level on the User Story.
 4. **Launch Verifier Agent (Plan Review Mode):** Call `invoke_subagent` with:
    - `TypeName: "story-verifier"`
    - `Role: "Plan Verifier Agent"`
-   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt instructing **Mode 1: Plan Review**, passing the story, **all
      attached User Story artifacts**, plan file path (and contents), and
      repository directory, requiring it to document any:
@@ -99,7 +105,7 @@ Thinking level on the User Story.
 2. **Launch Developer Agent:** Call `invoke_subagent` with:
    - `TypeName: "story-developer"`
    - `Role: "Developer Agent"`
-   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt containing the approved execution plan path & text, the User Story,
      **all attached User Story artifacts**, the exact working directory
      (`worktreePath` or `workspacePath`), and the feature branch name.
@@ -110,7 +116,7 @@ Thinking level on the User Story.
 4. **Launch Verifier Agent (Code Review Mode):** Call `invoke_subagent` with:
    - `TypeName: "story-verifier"`
    - `Role: "Code Verifier Agent"`
-   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt instructing **Mode 2: Code Review**, passing the story,
      acceptance criteria, **all attached User Story artifacts**, approved plan,
      base branch, feature branch, and working directory, requiring it to
@@ -141,7 +147,7 @@ Thinking level on the User Story.
 2. **Launch Build Agent:** Call `invoke_subagent` with:
    - `TypeName: "story-builder"`
    - `Role: "Build Agent"`
-   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt containing the working directory, feature branch, project
      `buildCommand` & `testCommand`, and story `validationCommands`.
    Wait for the Build Agent to finish.
@@ -165,7 +171,7 @@ Thinking level on the User Story.
 2. **Launch Release Agent:** Call `invoke_subagent` with:
    - `TypeName: "story-releaser"`
    - `Role: "Release Agent"`
-   - `Model`: the Gemini model matching `story.thinkingLevel` (default `(High)`)
+   - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt providing the story ID, title, feature branch, `worktreePath` (if
      any), primary `workspacePath`, `defaultBaseBranch`, `versionFile`,
      `tagPrefix`, and `deployCommand`, instructing it to:

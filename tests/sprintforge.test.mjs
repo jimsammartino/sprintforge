@@ -110,7 +110,12 @@ test('SprintForge MCP Server full pipeline E2E (UI, CRUD, queue, plans, review l
       },
     });
     const story1Id = story1Res.structuredContent.story.id;
-    assert.equal(story1Res.structuredContent.story.thinkingLevel, 'high', 'Default thinkingLevel must be high');
+    assert.equal(story1Res.structuredContent.story.model, 'repo_default', 'Default model must be repo_default');
+    assert.equal(
+      story1Res.structuredContent.story.thinkingLevel,
+      'repo_default',
+      'Default thinkingLevel must be repo_default'
+    );
 
     const story2Res = await client.callTool({
       name: 'create_story',
@@ -128,13 +133,16 @@ test('SprintForge MCP Server full pipeline E2E (UI, CRUD, queue, plans, review l
 
     const updatedThinking = await client.callTool({
       name: 'update_story',
-      arguments: { id: story1Id, thinkingLevel: 'low' },
+      arguments: { id: story1Id, model: 'Gemini Neon', thinkingLevel: 'low' },
     });
+    assert.equal(updatedThinking.structuredContent.story.model, 'Gemini Neon');
     assert.equal(updatedThinking.structuredContent.story.thinkingLevel, 'low');
-    await client.callTool({
+    const updatedStory1 = await client.callTool({
       name: 'update_story',
-      arguments: { id: story1Id, thinkingLevel: 'medium' },
+      arguments: { id: story1Id, model: 'repo_default', thinkingLevel: 'medium' },
     });
+    assert.equal(updatedStory1.structuredContent.story.model, 'repo_default');
+    assert.equal(updatedStory1.structuredContent.story.thinkingLevel, 'medium');
 
     // 5. Queue and claim story1
     await client.callTool({ name: 'queue_story', arguments: { storyId: story1Id } });
@@ -493,5 +501,257 @@ test('SprintForge multi-repo support (add, switch, edit name/path, remove preser
     for (const d of [repoA, remoteA, repoB, remoteB, repoC, remoteC]) {
       fs.rmSync(d, { recursive: true, force: true });
     }
+  }
+});
+
+test('SprintForge Model & Thinking Level settings (AC-1, AC-2, fallback, schema validation, backwards compatibility)', async () => {
+  assert.ok(fs.existsSync(serverBundle), 'Server bundle must exist');
+  assert.ok(fs.existsSync(uiBundle), 'UI single-file bundle must exist');
+
+  // UI bundle assertions
+  const uiHtml = fs.readFileSync(uiBundle, 'utf8');
+  for (const expectedText of [
+    '<Use Repo default>',
+    '<Use Conversation default>',
+    'Gemini Neon',
+    'Gemini Carbon',
+    'Gemini Helium',
+    'Gemini Hydrogen',
+  ]) {
+    assert.ok(uiHtml.includes(expectedText), `UI bundle should include "${expectedText}"`);
+  }
+
+  const dataDir = makeTempDir('sf-model-data-');
+  const { repoDir, remoteDir } = initTempGitRepoWithRemote();
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverBundle, '--data-dir', dataDir, '--html', uiBundle],
+  });
+  const client = new Client({ name: 'sprintforge-model-test', version: '0.2.0' });
+
+  async function assertToolRejected(name, args, message) {
+    let rejected = false;
+    try {
+      const res = await client.callTool({ name, arguments: args });
+      if (res.isError) rejected = true;
+    } catch {
+      rejected = true;
+    }
+    assert.equal(rejected, true, message);
+  }
+
+  try {
+    await client.connect(transport);
+
+    // 1. AC-1: New Repos default to conversation_default for Model and Thinking Level
+    const initRes = await client.callTool({
+      name: 'init_or_select_workspace',
+      arguments: {
+        workspacePath: repoDir,
+        projectName: 'ModelTestRepo',
+      },
+    });
+    assert.ok(!initRes.isError);
+    assert.equal(initRes.structuredContent.board.config.model, 'conversation_default');
+    assert.equal(initRes.structuredContent.board.config.thinkingLevel, 'conversation_default');
+    assert.equal(initRes.structuredContent.board.workspaces[0].model, 'conversation_default');
+    assert.equal(initRes.structuredContent.board.workspaces[0].thinkingLevel, 'conversation_default');
+
+    const diskConfig = JSON.parse(fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8'));
+    assert.equal(diskConfig.model, 'conversation_default');
+    assert.equal(diskConfig.thinkingLevel, 'conversation_default');
+
+    // 2. Dropdown/Schema exclusion rules
+    await assertToolRejected(
+      'update_project_config',
+      { model: 'repo_default' },
+      'update_project_config must reject model: repo_default'
+    );
+    await assertToolRejected(
+      'update_project_config',
+      { thinkingLevel: 'repo_default' },
+      'update_project_config must reject thinkingLevel: repo_default'
+    );
+    await assertToolRejected(
+      'create_story',
+      { title: 'Invalid model story', model: 'conversation_default' },
+      'create_story must reject model: conversation_default'
+    );
+    await assertToolRejected(
+      'create_story',
+      { title: 'Invalid thinking story', thinkingLevel: 'conversation_default' },
+      'create_story must reject thinkingLevel: conversation_default'
+    );
+
+    // 3. AC-2: Resolution across all combinations via get_next_queued_story
+    const repoSetRes = await client.callTool({
+      name: 'update_project_config',
+      arguments: { model: 'Gemini Helium', thinkingLevel: 'medium' },
+    });
+    assert.ok(!repoSetRes.isError);
+    assert.equal(repoSetRes.structuredContent.config.model, 'Gemini Helium');
+    assert.equal(repoSetRes.structuredContent.config.thinkingLevel, 'medium');
+
+    // Story 1: both repo_default
+    const s1 = (
+      await client.callTool({
+        name: 'create_story',
+        arguments: { title: 'Both inherited', status: 'queued', model: 'repo_default', thinkingLevel: 'repo_default' },
+      })
+    ).structuredContent.story;
+    // Story 2: model repo_default, thinking xhigh
+    const s2 = (
+      await client.callTool({
+        name: 'create_story',
+        arguments: { title: 'Model inherited, thinking xhigh', status: 'queued', model: 'repo_default', thinkingLevel: 'xhigh' },
+      })
+    ).structuredContent.story;
+    // Story 3: model Gemini Carbon, thinking repo_default
+    const s3 = (
+      await client.callTool({
+        name: 'create_story',
+        arguments: { title: 'Carbon + thinking inherited', status: 'queued', model: 'Gemini Carbon', thinkingLevel: 'repo_default' },
+      })
+    ).structuredContent.story;
+    // Story 4: model Gemini Carbon, thinking xhigh (fallback to High)
+    const s4 = (
+      await client.callTool({
+        name: 'create_story',
+        arguments: { title: 'Carbon + xhigh fallback', status: 'queued', model: 'Gemini Carbon', thinkingLevel: 'xhigh' },
+      })
+    ).structuredContent.story;
+
+    // Check Story 1 at front of queue
+    const peek1 = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peek1.structuredContent.story.id, s1.id);
+    assert.equal(peek1.structuredContent.effectiveModelConfig.effectiveModel, 'Gemini Helium');
+    assert.equal(peek1.structuredContent.effectiveModelConfig.effectiveThinkingLevel, 'medium');
+    assert.equal(peek1.structuredContent.effectiveModelConfig.subagentModel, 'Gemini Helium (Medium)');
+    assert.equal(peek1.structuredContent.effectiveModelConfig.xhighFallbackApplied, false);
+
+    // Move Story 2 to front
+    await client.callTool({ name: 'reorder_queue', arguments: { orderedStoryIds: [s2.id, s1.id, s3.id, s4.id] } });
+    const peek2 = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peek2.structuredContent.story.id, s2.id);
+    assert.equal(peek2.structuredContent.effectiveModelConfig.effectiveModel, 'Gemini Helium');
+    assert.equal(peek2.structuredContent.effectiveModelConfig.effectiveThinkingLevel, 'xhigh');
+    assert.equal(peek2.structuredContent.effectiveModelConfig.subagentModel, 'Gemini Helium (XHigh)');
+    assert.equal(peek2.structuredContent.effectiveModelConfig.xhighFallbackApplied, false);
+
+    // Move Story 3 to front
+    await client.callTool({ name: 'reorder_queue', arguments: { orderedStoryIds: [s3.id, s1.id, s2.id, s4.id] } });
+    const peek3 = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peek3.structuredContent.story.id, s3.id);
+    assert.equal(peek3.structuredContent.effectiveModelConfig.effectiveModel, 'Gemini Carbon');
+    assert.equal(peek3.structuredContent.effectiveModelConfig.effectiveThinkingLevel, 'medium');
+    assert.equal(peek3.structuredContent.effectiveModelConfig.subagentModel, 'Gemini Carbon (Medium)');
+    assert.equal(peek3.structuredContent.effectiveModelConfig.xhighFallbackApplied, false);
+
+    // Move Story 4 to front (Gemini Carbon + xhigh -> fallback to (High))
+    await client.callTool({ name: 'reorder_queue', arguments: { orderedStoryIds: [s4.id, s1.id, s2.id, s3.id] } });
+    const peek4 = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peek4.structuredContent.story.id, s4.id);
+    assert.equal(peek4.structuredContent.effectiveModelConfig.effectiveModel, 'Gemini Carbon');
+    assert.equal(peek4.structuredContent.effectiveModelConfig.effectiveThinkingLevel, 'xhigh');
+    assert.equal(peek4.structuredContent.effectiveModelConfig.xhighFallbackApplied, true);
+    assert.equal(peek4.structuredContent.effectiveModelConfig.thinkingSuffix, '(High)');
+    assert.equal(peek4.structuredContent.effectiveModelConfig.subagentModel, 'Gemini Carbon (High)');
+
+    // Move Story 1 back to front and test conversation_default combinations
+    await client.callTool({ name: 'reorder_queue', arguments: { orderedStoryIds: [s1.id, s2.id, s3.id, s4.id] } });
+
+    await client.callTool({
+      name: 'update_project_config',
+      arguments: { model: 'conversation_default', thinkingLevel: 'high' },
+    });
+    const peekConvModel = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekConvModel.structuredContent.effectiveModelConfig.effectiveModel, 'conversation_default');
+    assert.equal(peekConvModel.structuredContent.effectiveModelConfig.effectiveThinkingLevel, 'high');
+    assert.equal(peekConvModel.structuredContent.effectiveModelConfig.thinkingSuffix, '(High)');
+    assert.equal(peekConvModel.structuredContent.effectiveModelConfig.subagentModel, undefined);
+
+    await client.callTool({
+      name: 'update_project_config',
+      arguments: { model: 'Gemini Hydrogen', thinkingLevel: 'conversation_default' },
+    });
+    const peekConvThinking = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekConvThinking.structuredContent.effectiveModelConfig.effectiveModel, 'Gemini Hydrogen');
+    assert.equal(peekConvThinking.structuredContent.effectiveModelConfig.effectiveThinkingLevel, 'conversation_default');
+    assert.equal(peekConvThinking.structuredContent.effectiveModelConfig.thinkingSuffix, undefined);
+    assert.equal(peekConvThinking.structuredContent.effectiveModelConfig.subagentModel, undefined);
+
+    await client.callTool({
+      name: 'update_project_config',
+      arguments: { model: 'conversation_default', thinkingLevel: 'conversation_default' },
+    });
+    const peekBothConv = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekBothConv.structuredContent.effectiveModelConfig.effectiveModel, 'conversation_default');
+    assert.equal(peekBothConv.structuredContent.effectiveModelConfig.effectiveThinkingLevel, 'conversation_default');
+    assert.equal(peekBothConv.structuredContent.effectiveModelConfig.thinkingSuffix, undefined);
+    assert.equal(peekBothConv.structuredContent.effectiveModelConfig.subagentModel, undefined);
+
+    // 4. Repo Edit persistence via app_update_workspace
+    const wsUpdate = await client.callTool({
+      name: 'app_update_workspace',
+      arguments: {
+        originalPath: repoDir,
+        model: 'Gemini Neon',
+        thinkingLevel: 'low',
+      },
+    });
+    assert.ok(!wsUpdate.isError);
+    assert.equal(wsUpdate.structuredContent.board.config.model, 'Gemini Neon');
+    assert.equal(wsUpdate.structuredContent.board.config.thinkingLevel, 'low');
+    assert.equal(wsUpdate.structuredContent.board.workspaces[0].model, 'Gemini Neon');
+    assert.equal(wsUpdate.structuredContent.board.workspaces[0].thinkingLevel, 'low');
+    const diskConfigAfterWsEdit = JSON.parse(
+      fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8')
+    );
+    assert.equal(diskConfigAfterWsEdit.model, 'Gemini Neon');
+    assert.equal(diskConfigAfterWsEdit.thinkingLevel, 'low');
+
+    // 5. Backwards compatibility with legacy config.json and legacy story .md
+    const legacyConfig = { ...diskConfigAfterWsEdit };
+    delete legacyConfig.model;
+    delete legacyConfig.thinkingLevel;
+    fs.writeFileSync(
+      path.join(repoDir, '.backlog', 'config.json'),
+      JSON.stringify(legacyConfig, null, 2) + '\n',
+      'utf8'
+    );
+
+    const legacyStoryMd = [
+      '---',
+      'id: STORY-099',
+      'title: Legacy Story Without Model',
+      'status: ready',
+      'priority: medium',
+      'thinkingLevel: high',
+      'labels: []',
+      'acceptanceCriteria: []',
+      'validationCommands: []',
+      'createdAt: 2025-01-01T00:00:00.000Z',
+      'updatedAt: 2025-01-01T00:00:00.000Z',
+      '---',
+      '',
+      'Legacy story body.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(repoDir, '.backlog', 'stories', 'STORY-099.md'), legacyStoryMd, 'utf8');
+
+    const legacyBoardRes = await client.callTool({ name: 'get_board_state', arguments: {} });
+    const legacyBoard = legacyBoardRes.structuredContent.board;
+    assert.equal(legacyBoard.config.model, 'conversation_default');
+    assert.equal(legacyBoard.config.thinkingLevel, 'conversation_default');
+    const legacyStory = legacyBoard.stories.find((s) => s.id === 'STORY-099');
+    assert.ok(legacyStory, 'Legacy STORY-099 should be loaded');
+    assert.equal(legacyStory.model, 'repo_default');
+    assert.equal(legacyStory.thinkingLevel, 'high');
+  } finally {
+    await client.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(remoteDir, { recursive: true, force: true });
   }
 });

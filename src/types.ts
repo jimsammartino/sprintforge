@@ -28,7 +28,35 @@ export type PipelineStage =
 
 export type Priority = 'low' | 'medium' | 'high' | 'critical';
 
+export type GeminiModel =
+  | 'Gemini Neon'
+  | 'Gemini Carbon'
+  | 'Gemini Helium'
+  | 'Gemini Hydrogen';
+
+export type RepoModelSetting = 'conversation_default' | GeminiModel;
+
+export type StoryModelSetting = 'repo_default' | GeminiModel;
+
 export type ThinkingLevel = 'low' | 'medium' | 'high' | 'xhigh';
+
+export type RepoThinkingLevel = 'conversation_default' | ThinkingLevel;
+
+export type StoryThinkingLevel = 'repo_default' | ThinkingLevel;
+
+export type ThinkingSuffix = '(Low)' | '(Medium)' | '(High)' | '(XHigh)';
+
+export interface ResolvedStoryModelConfig {
+  storyModel: StoryModelSetting;
+  storyThinkingLevel: StoryThinkingLevel;
+  repoModel: RepoModelSetting;
+  repoThinkingLevel: RepoThinkingLevel;
+  effectiveModel: RepoModelSetting;
+  effectiveThinkingLevel: RepoThinkingLevel;
+  thinkingSuffix?: ThinkingSuffix;
+  subagentModel?: string;
+  xhighFallbackApplied: boolean;
+}
 
 export type ExecutionMode = 'current_chat' | 'background_chat';
 
@@ -93,7 +121,8 @@ export interface Story {
   status: StoryStatus;
   pipelineStage?: PipelineStage;
   priority: Priority;
-  thinkingLevel: ThinkingLevel;
+  model: StoryModelSetting;
+  thinkingLevel: StoryThinkingLevel;
   points?: number;
   queueOrder?: number;
   labels: string[];
@@ -167,6 +196,8 @@ export interface ProjectConfig {
   projectName: string;
   gitStrategy: GitStrategy;
   defaultBaseBranch?: string;
+  model: RepoModelSetting;
+  thinkingLevel: RepoThinkingLevel;
   buildCommand: string;
   testCommand: string;
   deployCommand: string;
@@ -211,6 +242,8 @@ export interface WorkspaceEntry {
   lastOpenedAt: string;
   initialized?: boolean;
   exists?: boolean;
+  model?: RepoModelSetting;
+  thinkingLevel?: RepoThinkingLevel;
 }
 
 export interface WorkspaceRegistry {

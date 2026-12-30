@@ -10,8 +10,9 @@ import {
   runShellCheck,
   storyBranchName,
 } from './git.js';
+import { GEMINI_MODELS, formatModelLabel, formatThinkingLabel } from './models.js';
 import { BacklogStore } from './store.js';
-import type { BoardState, GitStrategy, PipelineStage, Story } from './types.js';
+import type { BoardState, GitStrategy, PipelineStage, ResolvedStoryModelConfig, Story } from './types.js';
 
 export const APP_URI = 'ui://sprintforge/app.html';
 export const APP_MIME = 'text/html;profile=mcp-app';
@@ -32,7 +33,10 @@ const APP_ONLY_META: Record<string, unknown> = {
 
 const gitStrategySchema = z.enum(['current_branch', 'feature_branch', 'git_worktree']);
 const prioritySchema = z.enum(['low', 'medium', 'high', 'critical']);
-const thinkingLevelSchema = z.enum(['low', 'medium', 'high', 'xhigh']);
+const repoModelSchema = z.enum(['conversation_default', ...GEMINI_MODELS]);
+const storyModelSchema = z.enum(['repo_default', ...GEMINI_MODELS]);
+const repoThinkingLevelSchema = z.enum(['conversation_default', 'low', 'medium', 'high', 'xhigh']);
+const storyThinkingLevelSchema = z.enum(['repo_default', 'low', 'medium', 'high', 'xhigh']);
 const epicStatusSchema = z.enum(['planning', 'active', 'completed', 'archived']);
 const sprintStatusSchema = z.enum(['planning', 'active', 'completed']);
 const storyStatusSchema = z.enum([
@@ -116,12 +120,21 @@ function summarizeBoard(board: BoardState): string {
   return [
     `SprintForge — ${board.config?.projectName ?? path.basename(board.workspacePath)} (${board.workspacePath})`,
     `Git: ${board.git?.isGitRepo ? `${board.git.branch ?? 'detached'} (${board.git.dirtyCount} dirty)` : 'not a git repo'} | Default strategy: ${board.config?.gitStrategy} | Base: ${board.config?.defaultBaseBranch ?? 'main'}`,
+    board.config
+      ? `Model: ${formatModelLabel(board.config.model)} | Thinking: ${formatThinkingLabel(board.config.thinkingLevel)}`
+      : '',
     `Epics: ${board.epics.length} | Sprints: ${board.sprints.length} | Stories: ${board.stories.length}${counts ? ` (${counts})` : ''}`,
     `Execution Queue: ${queueIds}`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
-function summarizeStory(story: Story, strategy?: GitStrategy): string {
+function summarizeStory(
+  story: Story,
+  strategy?: GitStrategy,
+  resolvedModel?: ResolvedStoryModelConfig
+): string {
   const acLines =
     story.acceptanceCriteria.length > 0
       ? story.acceptanceCriteria
@@ -134,9 +147,21 @@ function summarizeStory(story: Story, strategy?: GitStrategy): string {
           .map((a) => `  - (${a.id}) ${a.name}${a.kind ? ` [${a.kind}]` : ''}: ${a.filePath}`)
           .join('\n')}`
       : '';
+  const modelText = `${formatModelLabel(story.model)}${
+    story.model === 'repo_default' && resolvedModel
+      ? ` (effective: ${formatModelLabel(resolvedModel.effectiveModel)})`
+      : ''
+  }`;
+  const thinkingText = `${formatThinkingLabel(story.thinkingLevel)}${
+    story.thinkingLevel === 'repo_default' && resolvedModel
+      ? ` (effective: ${formatThinkingLabel(resolvedModel.effectiveThinkingLevel)})`
+      : ''
+  }`;
   return [
     `${story.id}: ${story.title}`,
-    `Status: ${story.status}${story.pipelineStage ? ` | Pipeline: ${story.pipelineStage}` : ''} | Priority: ${story.priority} | Thinking: ${story.thinkingLevel}${story.points !== undefined ? ` | Points: ${story.points}` : ''}${story.epicId ? ` | Epic: ${story.epicId}` : ''}${story.sprintId ? ` | Sprint: ${story.sprintId}` : ''}`,
+    `Status: ${story.status}${story.pipelineStage ? ` | Pipeline: ${story.pipelineStage}` : ''} | Priority: ${story.priority}${story.points !== undefined ? ` | Points: ${story.points}` : ''}${story.epicId ? ` | Epic: ${story.epicId}` : ''}${story.sprintId ? ` | Sprint: ${story.sprintId}` : ''}`,
+    `Model: ${modelText} | Thinking: ${thinkingText}`,
+    resolvedModel?.subagentModel ? `Effective Subagent Model: ${resolvedModel.subagentModel}` : '',
     strategy ? `Effective Git Strategy: ${strategy}` : '',
     story.gitBranch ? `Git Branch: ${story.gitBranch}` : '',
     story.worktreePath ? `Worktree: ${story.worktreePath}` : '',
@@ -257,6 +282,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         projectName: z.string().optional().describe('Human-readable project name.'),
         gitStrategy: gitStrategySchema.optional().describe('Default Git branching strategy for story execution.'),
         defaultBaseBranch: z.string().optional().describe('Base branch for feature branches and release merges (e.g. main).'),
+        model: repoModelSchema.optional().describe('Repo-wide default Gemini model (conversation_default or concrete Gemini model; default conversation_default).'),
+        thinkingLevel: repoThinkingLevelSchema.optional().describe('Repo-wide default Thinking level (conversation_default, low, medium, high, xhigh; default conversation_default).'),
         buildCommand: z.string().optional().describe('Default shell command to build the project.'),
         testCommand: z.string().optional().describe('Default shell command to run tests.'),
         deployCommand: z.string().optional().describe('Shell command run by the Release Agent to deploy the new version.'),
@@ -274,6 +301,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         projectName: args.projectName,
         gitStrategy: args.gitStrategy,
         defaultBaseBranch: args.defaultBaseBranch,
+        model: args.model,
+        thinkingLevel: args.thinkingLevel,
         buildCommand: args.buildCommand,
         testCommand: args.testCommand,
         deployCommand: args.deployCommand,
@@ -322,6 +351,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         projectName: z.string().optional(),
         gitStrategy: gitStrategySchema.optional(),
         defaultBaseBranch: z.string().optional(),
+        model: repoModelSchema.optional(),
+        thinkingLevel: repoThinkingLevelSchema.optional(),
         buildCommand: z.string().optional(),
         testCommand: z.string().optional(),
         deployCommand: z.string().optional(),
@@ -337,6 +368,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         projectName: args.projectName,
         gitStrategy: args.gitStrategy,
         defaultBaseBranch: args.defaultBaseBranch,
+        model: args.model,
+        thinkingLevel: args.thinkingLevel,
         buildCommand: args.buildCommand,
         testCommand: args.testCommand,
         deployCommand: args.deployCommand,
@@ -350,7 +383,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         content: [
           {
             type: 'text',
-            text: `Updated project config for ${config.projectName} (gitStrategy=${config.gitStrategy}, base=${config.defaultBaseBranch ?? 'main'}, tagPrefix=${config.tagPrefix}, dailyReportRecipients=${config.dailyProgressReportRecipients.length}).`,
+            text: `Updated project config for ${config.projectName} (gitStrategy=${config.gitStrategy}, base=${config.defaultBaseBranch ?? 'main'}, model=${config.model}, thinkingLevel=${config.thinkingLevel}, tagPrefix=${config.tagPrefix}, dailyReportRecipients=${config.dailyProgressReportRecipients.length}).`,
           },
         ],
         structuredContent: { config, board },
@@ -599,7 +632,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         sprintId: z.string().optional(),
         status: storyStatusSchema.optional(),
         priority: prioritySchema.optional(),
-        thinkingLevel: thinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (low, medium, high, xhigh; default high).'),
+        model: storyModelSchema.optional().describe('Gemini model when processing this story (repo_default or concrete Gemini model; default repo_default).'),
+        thinkingLevel: storyThinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (repo_default, low, medium, high, xhigh; default repo_default).'),
         points: z.number().int().min(0).max(100).optional(),
         labels: z.array(z.string()).optional(),
         acceptanceCriteria: z.array(criterionInputSchema).optional(),
@@ -612,7 +646,12 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
       const story = store.createStory(ws, args);
       const board = store.getBoardState(ws);
       return {
-        content: [{ type: 'text', text: `Created story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story))}` }],
+        content: [
+          {
+            type: 'text',
+            text: `Created story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story))}`,
+          },
+        ],
         structuredContent: { story, board },
       };
     }
@@ -623,7 +662,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update user story',
       description:
-        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
+        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, model, thinkingLevel, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
       inputSchema: {
         workspacePath: z.string().optional(),
         id: z.string().min(1),
@@ -634,7 +673,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         status: storyStatusSchema.optional(),
         pipelineStage: pipelineStageSchema.nullable().optional(),
         priority: prioritySchema.optional(),
-        thinkingLevel: thinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (low, medium, high, xhigh).'),
+        model: storyModelSchema.optional().describe('Gemini model when processing this story (repo_default or concrete Gemini model).'),
+        thinkingLevel: storyThinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (repo_default, low, medium, high, xhigh).'),
         points: z.number().int().min(0).max(100).nullable().optional(),
         labels: z.array(z.string()).optional(),
         acceptanceCriteria: z.array(criterionInputSchema).optional(),
@@ -656,7 +696,12 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
       const story = store.updateStory(ws, args.id, args);
       const board = store.getBoardState(ws);
       return {
-        content: [{ type: 'text', text: `Updated story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story))}` }],
+        content: [
+          {
+            type: 'text',
+            text: `Updated story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story))}`,
+          },
+        ],
         structuredContent: { story, board },
       };
     }
@@ -888,17 +933,19 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         });
       }
       const strategy = store.getEffectiveGitStrategy(ws, next);
+      const effectiveModelConfig = store.getEffectiveModelConfig(ws, next);
       const board = store.getBoardState(ws);
       return {
         content: [
           {
             type: 'text',
-            text: `${args.claim ? 'Claimed next queued story' : 'Next queued story'}:\n${summarizeStory(next, strategy)}`,
+            text: `${args.claim ? 'Claimed next queued story' : 'Next queued story'}:\n${summarizeStory(next, strategy, effectiveModelConfig)}`,
           },
         ],
         structuredContent: {
           story: next,
           effectiveGitStrategy: strategy,
+          effectiveModelConfig,
           remainingCount: Math.max(0, queue.length - (args.claim ? 1 : 0)),
           board,
         },
@@ -1215,12 +1262,14 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update registered repository',
       description:
-        'Update a registered SprintForge repository entry (display name and/or local path). Syncs projectName in .backlog/config.json when initialized.',
+        'Update a registered SprintForge repository entry (display name, local path, and/or repo-wide model & thinkingLevel). Syncs .backlog/config.json when initialized.',
       inputSchema: {
         originalPath: z.string().min(1),
         workspacePath: z.string().min(1).optional(),
         name: z.string().min(1).optional(),
         initIfMissing: z.boolean().optional(),
+        model: repoModelSchema.optional(),
+        thinkingLevel: repoThinkingLevelSchema.optional(),
       },
       _meta: APP_ONLY_META,
     },
@@ -1229,6 +1278,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         path: args.workspacePath,
         name: args.name,
         initIfMissing: args.initIfMissing,
+        model: args.model,
+        thinkingLevel: args.thinkingLevel,
       });
       const board = store.getBoardState();
       return {

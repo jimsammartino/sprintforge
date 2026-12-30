@@ -1,17 +1,42 @@
-import type { BoardState, Epic, GitStrategy, Sprint, Story, ThinkingLevel } from '../../src/types';
+import { formatModelLabel, formatThinkingLabel, resolveStoryModelConfig } from '../../src/models';
+import type { BoardState, Epic, GitStrategy, ResolvedStoryModelConfig, Sprint, Story } from '../../src/types';
 
-function formatThinkingSpec(level?: ThinkingLevel): { label: string; suffix: string } {
-  switch (level) {
-    case 'low':
-      return { label: 'Low', suffix: '(Low)' };
-    case 'medium':
-      return { label: 'Medium', suffix: '(Medium)' };
-    case 'xhigh':
-      return { label: 'Extra High', suffix: '(XHigh)' };
-    case 'high':
-    default:
-      return { label: 'High', suffix: '(High)' };
+function formatModelDirective(resolved: ResolvedStoryModelConfig): string {
+  const modelSource =
+    resolved.storyModel === 'repo_default'
+      ? `${formatModelLabel(resolved.storyModel)} (inherited from Repo: ${formatModelLabel(resolved.effectiveModel)})`
+      : formatModelLabel(resolved.effectiveModel);
+  const thinkingSource =
+    resolved.storyThinkingLevel === 'repo_default'
+      ? `${formatThinkingLabel(resolved.storyThinkingLevel)} (inherited from Repo: ${formatThinkingLabel(resolved.effectiveThinkingLevel)})`
+      : formatThinkingLabel(resolved.effectiveThinkingLevel);
+
+  const summary = `Model: ${modelSource} | Thinking Level: ${thinkingSource}`;
+
+  // Case A: Both concrete
+  if (resolved.subagentModel) {
+    const fallbackNote = resolved.xhighFallbackApplied
+      ? ` (\`Gemini Carbon\` does not support \`(XHigh)\`, so \`(High)\` is used)`
+      : '';
+    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for this story to \`${resolved.subagentModel}\`${fallbackNote}.`;
   }
+
+  // Case B: Concrete effectiveModel, effectiveThinkingLevel === 'conversation_default'
+  if (resolved.effectiveModel !== 'conversation_default') {
+    const carbonNote =
+      resolved.effectiveModel === 'Gemini Carbon'
+        ? ` (if the active conversation uses \`(XHigh)\`, fall back to \`Gemini Carbon (High)\`)`
+        : '';
+    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for this story to \`${resolved.effectiveModel}\` paired with the active conversation's current Thinking tier suffix (e.g. \`${resolved.effectiveModel} (High)\`)${carbonNote}.`;
+  }
+
+  // Case C: effectiveModel === 'conversation_default', concrete effectiveThinkingLevel
+  if (resolved.thinkingSuffix) {
+    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for this story to the active conversation's Gemini model family with suffix \`${resolved.thinkingSuffix}\` (e.g. \`Gemini Neon ${resolved.thinkingSuffix}\`; if the active family lacks \`(XHigh)\`, fall back to \`(High)\`).`;
+  }
+
+  // Case D: Both 'conversation_default'
+  return `${summary} — omit the \`Model\` parameter on \`invoke_subagent\` calls (or inherit the active conversation's current model and thinking level unchanged).`;
 }
 
 export type GeneratableArtifactType = 'process_diagram' | 'ui_wireframe';
@@ -74,12 +99,12 @@ export function buildExecuteStoryPrompt(
       : '(No explicit criteria listed — verify requirements from description and record criteria before finishing.)';
 
   const branchStrategy = effectiveStrategy === 'git_worktree' ? 'git_worktree' : 'feature_branch';
-  const thinking = formatThinkingSpec(story.thinkingLevel);
+  const resolvedModel = resolveStoryModelConfig(story, board.config);
 
   return [
     `Use the \`sprintforge-execute\` multi-agent delivery pipeline to process User Story ${story.id} in workspace \`${board.workspacePath}\`.`,
     `Story: ${story.id} — ${story.title}`,
-    `Thinking Level (Gemini): ${thinking.label} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for this story to the matching Gemini model variant ending in \`${thinking.suffix}\` (e.g. \`Gemini Neon ${thinking.suffix}\`, matching the active Gemini model family; if a family lacks \`(XHigh)\`, use \`(High)\`).`,
+    formatModelDirective(resolvedModel),
     `Execution Mode: ${mode} | Feature Branch Strategy: ${branchStrategy} | Base Branch: ${cfg?.defaultBaseBranch ?? 'main'} | Max Review Iterations: ${cfg?.maxReviewIterations ?? 3}`,
     cfg?.buildCommand ? `Build Command: \`${cfg.buildCommand}\`` : '',
     cfg?.testCommand ? `Test Command: \`${cfg.testCommand}\`` : '',
@@ -106,15 +131,22 @@ export function buildRunQueuePrompt(board: BoardState, sprintId?: string): strin
   const queued = board.queue.filter((s) => (!sprintId ? true : s.sprintId === sprintId));
   const list = queued
     .map((s, idx) => {
-      const t = formatThinkingSpec(s.thinkingLevel);
-      return `${idx + 1}. ${s.id}: ${s.title} [Thinking: ${t.label} -> ${t.suffix}]`;
+      const r = resolveStoryModelConfig(s, board.config);
+      const target = r.subagentModel
+        ? r.subagentModel
+        : r.effectiveModel !== 'conversation_default'
+          ? `${r.effectiveModel} + conversation thinking`
+          : r.thinkingSuffix
+            ? `conversation model ${r.thinkingSuffix}`
+            : 'conversation default (omit Model)';
+      return `${idx + 1}. ${s.id}: ${s.title} [Model: ${formatModelLabel(r.storyModel)}, Thinking: ${formatThinkingLabel(r.storyThinkingLevel)} -> ${target}]`;
     })
     .join('\n');
   return [
     `Use the \`sprintforge-execute\` multi-agent delivery pipeline to process the queued SprintForge stories sequentially in workspace \`${board.workspacePath}\`.`,
     sprintId ? `Scope: Sprint ${sprintId}` : 'Scope: All queued stories',
     `Current Queue:\n${list}`,
-    `For each queued story in order: claim it via \`get_next_queued_story\` (\`claim: true\`), read its \`thinkingLevel\` (default \`high\`) and explicitly pass the matching Gemini Thinking level \`Model\` variant (\`(Low)\`, \`(Medium)\`, \`(High)\`, or \`(XHigh)\`) on EVERY \`invoke_subagent\` call for that story, create its named feature branch, and run the complete pipeline (Planner Agent ↔ Verifier Agent → Developer Agent ↔ Verifier Agent → Build Agent ↔ Developer Agent → Release Agent commit/merge/push/tag/deploy → update story status from deployment outcome). Stop and report immediately if any story becomes \`blocked\`.`,
+    `For each queued story in order: claim it via \`get_next_queued_story\` (\`claim: true\`), inspect \`effectiveModelConfig\` (or resolve \`story.model\` / \`story.thinkingLevel\` where \`repo_default\` inherits from Repo \`config.model\` / \`config.thinkingLevel\` and \`conversation_default\` inherits from the active conversation; apply \`Gemini Carbon\` \`(XHigh)\` → \`(High)\` fallback), and on EVERY \`invoke_subagent\` call apply the 4-case rule: (A) both concrete → pass \`effectiveModelConfig.subagentModel\`; (B) concrete model + \`conversation_default\` thinking → pass that model with the active conversation's thinking suffix; (C) \`conversation_default\` model + concrete thinking → pass the active conversation's Gemini family with \`thinkingSuffix\`; (D) both \`conversation_default\` → omit \`Model\`. Create the story's named feature branch and run the complete pipeline (Planner Agent ↔ Verifier Agent → Developer Agent ↔ Verifier Agent → Build Agent ↔ Developer Agent → Release Agent commit/merge/push/tag/deploy → update story status from deployment outcome). Stop and report immediately if any story becomes \`blocked\`.`,
   ].join('\n\n');
 }
 
@@ -124,10 +156,10 @@ export function buildValidateStoryPrompt(board: BoardState, story: Story): strin
       ? story.acceptanceCriteria.map((ac) => `- [${ac.id}] ${ac.text}`).join('\n')
       : '(None listed — inspect diff against story title/description.)';
 
-  const thinking = formatThinkingSpec(story.thinkingLevel);
+  const resolvedModel = resolveStoryModelConfig(story, board.config);
   return [
     `Use the \`sprintforge-validate\` workflow to independently verify User Story ${story.id} ("${story.title}") in workspace \`${board.workspacePath}\`.`,
-    `Thinking Level (Gemini): ${thinking.label} — pass the matching Gemini \`${thinking.suffix}\` \`Model\` variant on \`invoke_subagent\` calls.`,
+    formatModelDirective(resolvedModel),
     story.gitBranch ? `Branch: ${story.gitBranch}` : '',
     story.worktreePath ? `Worktree: ${story.worktreePath}` : '',
     formatArtifactsSection(story),

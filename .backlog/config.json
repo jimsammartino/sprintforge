@@ -11,9 +11,9 @@
   "maxReviewIterations": 3,
   "dailyProgressReportRecipients": [],
   "nextIds": {
-    "epic": 1,
-    "sprint": 1,
-    "story": 1,
-    "run": 1
+    "epic": 2,
+    "sprint": 2,
+    "story": 2,
+    "run": 6
   }
 }
