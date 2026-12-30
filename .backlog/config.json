@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "projectName": "SprintForge",
+  "gitStrategy": "feature_branch",
+  "defaultBaseBranch": "main",
+  "buildCommand": "npm run build",
+  "testCommand": "npm test",
+  "deployCommand": "npm run build:deploy",
+  "versionFile": "package.json",
+  "tagPrefix": "v",
+  "maxReviewIterations": 3,
+  "dailyProgressReportRecipients": [],
+  "nextIds": {
+    "epic": 1,
+    "sprint": 1,
+    "story": 1,
+    "run": 1
+  }
+}
