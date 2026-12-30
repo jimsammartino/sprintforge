@@ -5,6 +5,13 @@ import {
   formatModelLabel,
   formatThinkingLabel,
 } from '../../../src/models';
+import {
+  STORY_DEVELOPMENT_STRATEGY_OPTIONS,
+  STORY_PLANNING_STRATEGY_OPTIONS,
+  formatDevelopmentStrategyLabel,
+  formatPlanningStrategyLabel,
+  resolveStoryPipelineStrategies,
+} from '../../../src/strategies';
 import type {
   AcceptanceCriterion,
   BoardState,
@@ -12,7 +19,9 @@ import type {
   PipelineStage,
   Priority,
   Story,
+  StoryDevelopmentStrategy,
   StoryModelSetting,
+  StoryPlanningStrategy,
   StoryStatus,
   StoryThinkingLevel,
 } from '../../../src/types';
@@ -92,7 +101,12 @@ const PIPELINE_STEPS: Array<{ key: PipelineStage; label: string }> = [
   { key: 'releasing', label: '7. Release' },
 ];
 
-function getStepState(current: PipelineStage | undefined, stepKey: PipelineStage): 'idle' | 'active' | 'done' | 'failed' {
+function getStepState(
+  current: PipelineStage | undefined,
+  stepKey: PipelineStage,
+  isSkipped: boolean
+): 'idle' | 'active' | 'done' | 'failed' | 'skipped' {
+  if (isSkipped && current !== stepKey) return 'skipped';
   if (!current || current === 'idle') return 'idle';
   if (current === 'released') return 'done';
   if (current === 'failed') return 'failed';
@@ -131,6 +145,12 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   const [priority, setPriority] = useState<Priority>(story.priority);
   const [model, setModel] = useState<StoryModelSetting>(story.model ?? 'repo_default');
   const [thinkingLevel, setThinkingLevel] = useState<StoryThinkingLevel>(story.thinkingLevel ?? 'repo_default');
+  const [planningStrategy, setPlanningStrategy] = useState<StoryPlanningStrategy>(
+    story.planningStrategy ?? 'repo_default'
+  );
+  const [developmentStrategy, setDevelopmentStrategy] = useState<StoryDevelopmentStrategy>(
+    story.developmentStrategy ?? 'repo_default'
+  );
   const [epicId, setEpicId] = useState(story.epicId ?? '');
   const [sprintId, setSprintId] = useState(story.sprintId ?? '');
   const [points, setPoints] = useState(story.points !== undefined ? String(story.points) : '');
@@ -167,6 +187,8 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
     setPriority(story.priority);
     setModel(story.model ?? 'repo_default');
     setThinkingLevel(story.thinkingLevel ?? 'repo_default');
+    setPlanningStrategy(story.planningStrategy ?? 'repo_default');
+    setDevelopmentStrategy(story.developmentStrategy ?? 'repo_default');
     setEpicId(story.epicId ?? '');
     setSprintId(story.sprintId ?? '');
     setPoints(story.points !== undefined ? String(story.points) : '');
@@ -182,6 +204,18 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
     }
     return board.config?.gitStrategy ?? 'feature_branch';
   })();
+
+  const resolvedStrategies = resolveStoryPipelineStrategies(
+    { planningStrategy, developmentStrategy },
+    board.config
+  );
+
+  const isStepSkipped = (stepKey: PipelineStage): boolean => {
+    if (stepKey === 'planning') return !resolvedStrategies.runPlanner;
+    if (stepKey === 'verifying_plan') return !resolvedStrategies.runPlanVerifier;
+    if (stepKey === 'verifying_code') return !resolvedStrategies.runCodeVerifier;
+    return false;
+  };
 
   const handleAddCriterion = () => {
     const trimmed = newCriterion.trim();
@@ -209,6 +243,8 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
       priority,
       model,
       thinkingLevel,
+      planningStrategy,
+      developmentStrategy,
       epicId: epicId || null,
       sprintId: sprintId || null,
       points: Number.isNaN(parsedPoints as number) ? null : parsedPoints,
@@ -290,9 +326,13 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
             </div>
             <div className="sf-stepper">
               {PIPELINE_STEPS.map((st) => {
-                const state = getStepState(story.pipelineStage, st.key);
+                const state = getStepState(story.pipelineStage, st.key, isStepSkipped(st.key));
                 return (
-                  <span key={st.key} className={`sf-step ${state}`}>
+                  <span
+                    key={st.key}
+                    className={`sf-step ${state}`}
+                    title={state === 'skipped' ? 'Skipped by selected strategy' : undefined}
+                  >
                     {state === 'done' ? '✓ ' : ''}
                     {st.label}
                   </span>
@@ -459,6 +499,46 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
             </select>
             {thinkingLevel === 'repo_default' && board.config && (
               <div className="sf-field-hint">Repo default: {formatThinkingLabel(board.config.thinkingLevel)}</div>
+            )}
+          </div>
+
+          <div className="sf-field">
+            <label className="sf-label">Planning Strategy</label>
+            <select
+              className="sf-select"
+              value={planningStrategy}
+              onChange={(e) => setPlanningStrategy(e.target.value as StoryPlanningStrategy)}
+            >
+              {STORY_PLANNING_STRATEGY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {planningStrategy === 'repo_default' && board.config && (
+              <div className="sf-field-hint">
+                Repo default: {formatPlanningStrategyLabel(board.config.planningStrategy)}
+              </div>
+            )}
+          </div>
+
+          <div className="sf-field">
+            <label className="sf-label">Development Strategy</label>
+            <select
+              className="sf-select"
+              value={developmentStrategy}
+              onChange={(e) => setDevelopmentStrategy(e.target.value as StoryDevelopmentStrategy)}
+            >
+              {STORY_DEVELOPMENT_STRATEGY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {developmentStrategy === 'repo_default' && board.config && (
+              <div className="sf-field-hint">
+                Repo default: {formatDevelopmentStrategyLabel(board.config.developmentStrategy)}
+              </div>
             )}
           </div>
 

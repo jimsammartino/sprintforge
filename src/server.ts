@@ -11,8 +11,21 @@ import {
   storyBranchName,
 } from './git.js';
 import { GEMINI_MODELS, formatModelLabel, formatThinkingLabel } from './models.js';
+import {
+  DEVELOPMENT_STRATEGIES,
+  PLANNING_STRATEGIES,
+  formatDevelopmentStrategyLabel,
+  formatPlanningStrategyLabel,
+} from './strategies.js';
 import { BacklogStore } from './store.js';
-import type { BoardState, GitStrategy, PipelineStage, ResolvedStoryModelConfig, Story } from './types.js';
+import type {
+  BoardState,
+  GitStrategy,
+  PipelineStage,
+  ResolvedStoryModelConfig,
+  ResolvedStoryPipelineStrategies,
+  Story,
+} from './types.js';
 
 export const APP_URI = 'ui://sprintforge/app.html';
 export const APP_MIME = 'text/html;profile=mcp-app';
@@ -37,6 +50,10 @@ const repoModelSchema = z.enum(['conversation_default', ...GEMINI_MODELS]);
 const storyModelSchema = z.enum(['repo_default', ...GEMINI_MODELS]);
 const repoThinkingLevelSchema = z.enum(['conversation_default', 'low', 'medium', 'high', 'xhigh']);
 const storyThinkingLevelSchema = z.enum(['repo_default', 'low', 'medium', 'high', 'xhigh']);
+const repoPlanningStrategySchema = z.enum(PLANNING_STRATEGIES);
+const storyPlanningStrategySchema = z.enum(['repo_default', ...PLANNING_STRATEGIES]);
+const repoDevelopmentStrategySchema = z.enum(DEVELOPMENT_STRATEGIES);
+const storyDevelopmentStrategySchema = z.enum(['repo_default', ...DEVELOPMENT_STRATEGIES]);
 const epicStatusSchema = z.enum(['planning', 'active', 'completed', 'archived']);
 const sprintStatusSchema = z.enum(['planning', 'active', 'completed']);
 const storyStatusSchema = z.enum([
@@ -123,6 +140,9 @@ function summarizeBoard(board: BoardState): string {
     board.config
       ? `Model: ${formatModelLabel(board.config.model)} | Thinking: ${formatThinkingLabel(board.config.thinkingLevel)}`
       : '',
+    board.config
+      ? `Planning Strategy: ${formatPlanningStrategyLabel(board.config.planningStrategy)} | Development Strategy: ${formatDevelopmentStrategyLabel(board.config.developmentStrategy)}`
+      : '',
     `Epics: ${board.epics.length} | Sprints: ${board.sprints.length} | Stories: ${board.stories.length}${counts ? ` (${counts})` : ''}`,
     `Execution Queue: ${queueIds}`,
   ]
@@ -133,7 +153,8 @@ function summarizeBoard(board: BoardState): string {
 function summarizeStory(
   story: Story,
   strategy?: GitStrategy,
-  resolvedModel?: ResolvedStoryModelConfig
+  resolvedModel?: ResolvedStoryModelConfig,
+  resolvedStrategies?: ResolvedStoryPipelineStrategies
 ): string {
   const acLines =
     story.acceptanceCriteria.length > 0
@@ -157,11 +178,22 @@ function summarizeStory(
       ? ` (effective: ${formatThinkingLabel(resolvedModel.effectiveThinkingLevel)})`
       : ''
   }`;
+  const planningText = `${formatPlanningStrategyLabel(story.planningStrategy)}${
+    story.planningStrategy === 'repo_default' && resolvedStrategies
+      ? ` (effective: ${formatPlanningStrategyLabel(resolvedStrategies.effectivePlanningStrategy)})`
+      : ''
+  }`;
+  const developmentText = `${formatDevelopmentStrategyLabel(story.developmentStrategy)}${
+    story.developmentStrategy === 'repo_default' && resolvedStrategies
+      ? ` (effective: ${formatDevelopmentStrategyLabel(resolvedStrategies.effectiveDevelopmentStrategy)})`
+      : ''
+  }`;
   return [
     `${story.id}: ${story.title}`,
     `Status: ${story.status}${story.pipelineStage ? ` | Pipeline: ${story.pipelineStage}` : ''} | Priority: ${story.priority}${story.points !== undefined ? ` | Points: ${story.points}` : ''}${story.epicId ? ` | Epic: ${story.epicId}` : ''}${story.sprintId ? ` | Sprint: ${story.sprintId}` : ''}`,
     `Model: ${modelText} | Thinking: ${thinkingText}`,
     resolvedModel?.subagentModel ? `Effective Subagent Model: ${resolvedModel.subagentModel}` : '',
+    `Planning Strategy: ${planningText} | Development Strategy: ${developmentText}`,
     strategy ? `Effective Git Strategy: ${strategy}` : '',
     story.gitBranch ? `Git Branch: ${story.gitBranch}` : '',
     story.worktreePath ? `Worktree: ${story.worktreePath}` : '',
@@ -284,6 +316,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         defaultBaseBranch: z.string().optional().describe('Base branch for feature branches and release merges (e.g. main).'),
         model: repoModelSchema.optional().describe('Repo-wide default Gemini model (conversation_default or concrete Gemini model; default conversation_default).'),
         thinkingLevel: repoThinkingLevelSchema.optional().describe('Repo-wide default Thinking level (conversation_default, low, medium, high, xhigh; default conversation_default).'),
+        planningStrategy: repoPlanningStrategySchema.optional().describe('Repo-wide default Planning Strategy (plan_verify_iterative, plan_verify_once, plan_only, no_planning; default plan_verify_iterative).'),
+        developmentStrategy: repoDevelopmentStrategySchema.optional().describe('Repo-wide default Development Strategy (develop_build_verify_iterative, develop_build_verify_once, develop_build_only; default develop_build_verify_iterative).'),
         buildCommand: z.string().optional().describe('Default shell command to build the project.'),
         testCommand: z.string().optional().describe('Default shell command to run tests.'),
         deployCommand: z.string().optional().describe('Shell command run by the Release Agent to deploy the new version.'),
@@ -303,6 +337,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         defaultBaseBranch: args.defaultBaseBranch,
         model: args.model,
         thinkingLevel: args.thinkingLevel,
+        planningStrategy: args.planningStrategy,
+        developmentStrategy: args.developmentStrategy,
         buildCommand: args.buildCommand,
         testCommand: args.testCommand,
         deployCommand: args.deployCommand,
@@ -345,7 +381,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update project configuration',
       description:
-        'Update .backlog/config.json settings (project name, Git strategy, base branch, build/test/deploy commands, versionFile, tagPrefix, maxReviewIterations, dailyProgressReportRecipients).',
+        'Update .backlog/config.json settings (project name, Git strategy, base branch, model, thinkingLevel, planningStrategy, developmentStrategy, build/test/deploy commands, versionFile, tagPrefix, maxReviewIterations, dailyProgressReportRecipients).',
       inputSchema: {
         workspacePath: z.string().optional(),
         projectName: z.string().optional(),
@@ -353,6 +389,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         defaultBaseBranch: z.string().optional(),
         model: repoModelSchema.optional(),
         thinkingLevel: repoThinkingLevelSchema.optional(),
+        planningStrategy: repoPlanningStrategySchema.optional().describe('Repo-wide default Planning Strategy (plan_verify_iterative, plan_verify_once, plan_only, no_planning).'),
+        developmentStrategy: repoDevelopmentStrategySchema.optional().describe('Repo-wide default Development Strategy (develop_build_verify_iterative, develop_build_verify_once, develop_build_only).'),
         buildCommand: z.string().optional(),
         testCommand: z.string().optional(),
         deployCommand: z.string().optional(),
@@ -370,6 +408,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         defaultBaseBranch: args.defaultBaseBranch,
         model: args.model,
         thinkingLevel: args.thinkingLevel,
+        planningStrategy: args.planningStrategy,
+        developmentStrategy: args.developmentStrategy,
         buildCommand: args.buildCommand,
         testCommand: args.testCommand,
         deployCommand: args.deployCommand,
@@ -383,7 +423,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         content: [
           {
             type: 'text',
-            text: `Updated project config for ${config.projectName} (gitStrategy=${config.gitStrategy}, base=${config.defaultBaseBranch ?? 'main'}, model=${config.model}, thinkingLevel=${config.thinkingLevel}, tagPrefix=${config.tagPrefix}, dailyReportRecipients=${config.dailyProgressReportRecipients.length}).`,
+            text: `Updated project config for ${config.projectName} (gitStrategy=${config.gitStrategy}, base=${config.defaultBaseBranch ?? 'main'}, model=${config.model}, thinkingLevel=${config.thinkingLevel}, planningStrategy=${config.planningStrategy}, developmentStrategy=${config.developmentStrategy}, tagPrefix=${config.tagPrefix}, dailyReportRecipients=${config.dailyProgressReportRecipients.length}).`,
           },
         ],
         structuredContent: { config, board },
@@ -634,6 +674,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         priority: prioritySchema.optional(),
         model: storyModelSchema.optional().describe('Gemini model when processing this story (repo_default or concrete Gemini model; default repo_default).'),
         thinkingLevel: storyThinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (repo_default, low, medium, high, xhigh; default repo_default).'),
+        planningStrategy: storyPlanningStrategySchema.optional().describe('Planning Strategy when processing this story (repo_default, plan_verify_iterative, plan_verify_once, plan_only, no_planning; default repo_default).'),
+        developmentStrategy: storyDevelopmentStrategySchema.optional().describe('Development Strategy when processing this story (repo_default, develop_build_verify_iterative, develop_build_verify_once, develop_build_only; default repo_default).'),
         points: z.number().int().min(0).max(100).optional(),
         labels: z.array(z.string()).optional(),
         acceptanceCriteria: z.array(criterionInputSchema).optional(),
@@ -649,7 +691,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         content: [
           {
             type: 'text',
-            text: `Created story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story))}`,
+            text: `Created story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story), store.getEffectivePipelineStrategies(ws, story))}`,
           },
         ],
         structuredContent: { story, board },
@@ -662,7 +704,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update user story',
       description:
-        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, model, thinkingLevel, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
+        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, model, thinkingLevel, planningStrategy, developmentStrategy, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
       inputSchema: {
         workspacePath: z.string().optional(),
         id: z.string().min(1),
@@ -675,6 +717,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         priority: prioritySchema.optional(),
         model: storyModelSchema.optional().describe('Gemini model when processing this story (repo_default or concrete Gemini model).'),
         thinkingLevel: storyThinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (repo_default, low, medium, high, xhigh).'),
+        planningStrategy: storyPlanningStrategySchema.optional().describe('Planning Strategy when processing this story (repo_default, plan_verify_iterative, plan_verify_once, plan_only, no_planning).'),
+        developmentStrategy: storyDevelopmentStrategySchema.optional().describe('Development Strategy when processing this story (repo_default, develop_build_verify_iterative, develop_build_verify_once, develop_build_only).'),
         points: z.number().int().min(0).max(100).nullable().optional(),
         labels: z.array(z.string()).optional(),
         acceptanceCriteria: z.array(criterionInputSchema).optional(),
@@ -699,7 +743,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         content: [
           {
             type: 'text',
-            text: `Updated story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story))}`,
+            text: `Updated story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story), store.getEffectivePipelineStrategies(ws, story))}`,
           },
         ],
         structuredContent: { story, board },
@@ -816,7 +860,9 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         workspacePath: z.string().optional(),
         storyId: z.string().min(1),
         planMarkdown: z.string().min(1),
-        pipelineStage: pipelineStageSchema.optional().describe('Optional pipelineStage to set (defaults to verifying_plan).'),
+        pipelineStage: pipelineStageSchema
+          .optional()
+          .describe('Optional pipelineStage to set (defaults to verifying_plan when Plan Verification is enabled, or developing for plan_only).'),
       },
     },
     async (args) => {
@@ -825,7 +871,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         ws,
         args.storyId,
         args.planMarkdown,
-        (args.pipelineStage as PipelineStage | undefined) ?? 'verifying_plan'
+        args.pipelineStage as PipelineStage | undefined
       );
       const board = store.getBoardState(ws);
       return {
@@ -934,18 +980,20 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
       }
       const strategy = store.getEffectiveGitStrategy(ws, next);
       const effectiveModelConfig = store.getEffectiveModelConfig(ws, next);
+      const effectivePipelineStrategies = store.getEffectivePipelineStrategies(ws, next);
       const board = store.getBoardState(ws);
       return {
         content: [
           {
             type: 'text',
-            text: `${args.claim ? 'Claimed next queued story' : 'Next queued story'}:\n${summarizeStory(next, strategy, effectiveModelConfig)}`,
+            text: `${args.claim ? 'Claimed next queued story' : 'Next queued story'}:\n${summarizeStory(next, strategy, effectiveModelConfig, effectivePipelineStrategies)}`,
           },
         ],
         structuredContent: {
           story: next,
           effectiveGitStrategy: strategy,
           effectiveModelConfig,
+          effectivePipelineStrategies,
           remainingCount: Math.max(0, queue.length - (args.claim ? 1 : 0)),
           board,
         },
@@ -982,10 +1030,11 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
       const res = prepareStoryGit(ws, story.id, story.title, strategy, cfg.defaultBaseBranch);
       let updatedStory = story;
       if (res.ok) {
+        const effectiveStrategies = store.getEffectivePipelineStrategies(ws, story);
         updatedStory = store.updateStory(ws, story.id, {
           gitBranch: res.branch ?? null,
           worktreePath: res.worktreePath !== ws ? res.worktreePath : null,
-          pipelineStage: 'planning',
+          pipelineStage: effectiveStrategies.runPlanner ? 'planning' : 'developing',
         });
       }
       const board = store.getBoardState(ws);
@@ -1262,7 +1311,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update registered repository',
       description:
-        'Update a registered SprintForge repository entry (display name, local path, and/or repo-wide model & thinkingLevel). Syncs .backlog/config.json when initialized.',
+        'Update a registered SprintForge repository entry (display name, local path, and/or repo-wide model, thinkingLevel, planningStrategy & developmentStrategy). Syncs .backlog/config.json when initialized.',
       inputSchema: {
         originalPath: z.string().min(1),
         workspacePath: z.string().min(1).optional(),
@@ -1270,6 +1319,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         initIfMissing: z.boolean().optional(),
         model: repoModelSchema.optional(),
         thinkingLevel: repoThinkingLevelSchema.optional(),
+        planningStrategy: repoPlanningStrategySchema.optional().describe('Repo-wide default Planning Strategy (plan_verify_iterative, plan_verify_once, plan_only, no_planning).'),
+        developmentStrategy: repoDevelopmentStrategySchema.optional().describe('Repo-wide default Development Strategy (develop_build_verify_iterative, develop_build_verify_once, develop_build_only).'),
       },
       _meta: APP_ONLY_META,
     },
@@ -1280,6 +1331,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         initIfMissing: args.initIfMissing,
         model: args.model,
         thinkingLevel: args.thinkingLevel,
+        planningStrategy: args.planningStrategy,
+        developmentStrategy: args.developmentStrategy,
       });
       const board = store.getBoardState();
       return {

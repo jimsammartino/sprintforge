@@ -42,27 +42,61 @@ and `config.thinkingLevel` (or read `effectiveModelConfig` directly from
 | `conversation_default` | Concrete (e.g. `high`) | Pass the active conversation's Gemini model family with `<suffix>` (e.g. `Gemini Neon (High)`; if the active family lacks `(XHigh)`, fall back to `(High)`). |
 | `conversation_default` | `conversation_default` | **Omit** the `Model` parameter (or inherit the active conversation's model and thinking level unchanged). |
 
+### Planning Strategy & Development Strategy Selection (Mandatory)
+
+Read `story.planningStrategy` and `story.developmentStrategy` alongside Repo
+defaults `config.planningStrategy` and `config.developmentStrategy` (or read
+`effectivePipelineStrategies` directly from `get_next_queued_story`):
+
+1. **Resolve `<Use Repo default>` (`"repo_default"`):**
+   - If `story.planningStrategy === "repo_default"` (or absent), use `config.planningStrategy` (defaults to `"plan_verify_iterative"`).
+   - If `story.developmentStrategy === "repo_default"` (or absent), use `config.developmentStrategy` (defaults to `"develop_build_verify_iterative"`).
+   - Planning Strategy and Development Strategy resolve independently.
+2. **Planning Strategy Behavior (`effectivePlanningStrategy`):**
+
+| Value | UI Label | Required Behavior in Stages 1–3 |
+| :--- | :--- | :--- |
+| `plan_verify_iterative` | `[Recommended] Plan and Verify iteratively` | Run Planner Agent → save plan (`verifying_plan`) → run Plan Verifier iteratively (sending issues back to Planner up to `maxReviewIterations`) until `VERDICT: APPROVED`. |
+| `plan_verify_once` | `Plan and Verify (cancel if verification fails)` | Run Planner Agent → save plan (`verifying_plan`) → run Plan Verifier **once**. If `VERDICT: ISSUES_FOUND`, record the failed `verify_plan` run, mark story `status: "blocked"` with `pipelineStage: "failed"` and clear `blockerReason`, call `open_board`, and **cancel/stop immediately** (do NOT loop back to Planner or proceed to Development). |
+| `plan_only` | `Plan only` | Run Planner Agent → save plan (`save_story_plan` defaults `pipelineStage: "developing"`). **Skip Plan Verification completely** and proceed directly to Development with the saved plan. |
+| `no_planning` | `No planning` | **Skip Planning (`story-planner`) and Plan Verification completely.** `prepare_story_git` transitions directly to `pipelineStage: "developing"`; Developer Agent implements directly from the User Story, acceptance criteria, attached artifacts, and repo docs. |
+
+3. **Development Strategy Behavior (`effectiveDevelopmentStrategy`):**
+
+| Value | UI Label | Required Behavior in Stages 3–4 |
+| :--- | :--- | :--- |
+| `develop_build_verify_iterative` | `[Recommended] Develop, Build and Verify iteratively` | Run Developer Agent → run Code Verifier iteratively (loop issues back to Developer up to `maxReviewIterations`) until `VERDICT: APPROVED` → run Build Agent iteratively (loop build failures back to Developer, re-verifying code if changed materially, up to `maxReviewIterations`) until `VERDICT: PASSED`. |
+| `develop_build_verify_once` | `Develop, Build and Verify (cancel if verification fails)` | Run Developer Agent → run Code Verifier **once** (if `VERDICT: ISSUES_FOUND`, record failed `verify_code` run, mark `status: "blocked"`, `pipelineStage: "failed"`, clear `blockerReason`, call `open_board`, and **cancel/stop immediately** without looping) → run Build Agent **once** (if `VERDICT: ISSUES_FOUND`, record failed `build` run, mark `status: "blocked"`, `pipelineStage: "failed"`, clear `blockerReason`, call `open_board`, and **cancel/stop immediately** without looping). |
+| `develop_build_only` | `Develop and Build only` | Run Developer Agent (`nextPipelineStage: "building"`) → **skip Code Verification completely** → run Build Agent iteratively (loop build failures back to Developer up to `maxReviewIterations`, without invoking Code Verifier) until `VERDICT: PASSED`. |
+
 ---
 
 ## Stage 1: Claim Story & Create Feature Branch
 
 1. Claim the story:
-   - Queue mode: call `get_next_queued_story` with `claim: true`.
-   - Single story mode: call `get_board_state`, then `update_story` setting
+   - Queue mode: call `get_next_queued_story` with `claim: true` (and read `effectiveModelConfig` and `effectivePipelineStrategies`).
+   - Single story mode: call `get_board_state`, resolve effective model/thinking and planning/development strategies, then call `update_story` setting
      `status: "in_progress"` and `pipelineStage: "git_branch"`.
 2. Call `prepare_story_git` with `requireFeatureBranch: true` so a new Git
    feature branch named for the User Story (`story/<id>-<slug>`) is created
    (either checked out directly or in an isolated worktree if `git_worktree` is
-   configured).
+   configured). `prepare_story_git` automatically transitions `pipelineStage`
+   to `"developing"` when `effectivePlanningStrategy === "no_planning"` (and
+   `"planning"` otherwise).
 3. Record the resulting `gitBranch` and working directory (`worktreePath` if
    set, otherwise `workspacePath`). If branch creation fails, mark `blocked`
    and stop.
 
 ---
 
-## Stage 2: Planner Agent ↔ Verifier Agent (Plan Review Loop)
+## Stage 2: Planning & Plan Verification (Controlled by `effectivePlanningStrategy`)
 
-1. Update story `pipelineStage: "planning"`.
+- **If `effectivePlanningStrategy === "no_planning"`:**
+  **Skip Stage 2 completely** (do NOT launch `story-planner` or `story-verifier` in Plan Review Mode) and proceed directly to Stage 3.
+
+Otherwise (`plan_only`, `plan_verify_once`, or `plan_verify_iterative`):
+
+1. Ensure story `pipelineStage: "planning"`.
 2. **Launch Planner Agent:** Call `invoke_subagent` with:
    - `TypeName: "story-planner"`
    - `Role: "Planner Agent"`
@@ -72,9 +106,12 @@ and `config.thinkingLevel` (or read `effectiveModelConfig` directly from
      working directory, and feature branch name.
    Wait for the Planner Agent to finish.
 3. Save the plan via `save_story_plan` (writes `.backlog/plans/<id>-plan.md`
-   and sets `pipelineStage: "verifying_plan"`) and log the run via
+   and defaults `pipelineStage` to `"verifying_plan"` when Plan Verification is
+   enabled or `"developing"` for `plan_only`) and log the run via
    `record_execution_run` (`kind: "plan"`, `actor: "story-planner"`).
-4. **Launch Verifier Agent (Plan Review Mode):** Call `invoke_subagent` with:
+4. **If `effectivePlanningStrategy === "plan_only"`:**
+   **Skip Plan Verification completely** (do NOT launch `story-verifier` in Plan Review Mode) and proceed directly to Stage 3.
+5. **Launch Verifier Agent (Plan Review Mode)** *(for `plan_verify_iterative` and `plan_verify_once`)*: Call `invoke_subagent` with:
    - `TypeName: "story-verifier"`
    - `Role: "Plan Verifier Agent"`
    - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
@@ -87,40 +124,58 @@ and `config.thinkingLevel` (or read `effectiveModelConfig` directly from
         plan;
      3. misinterpretation of the User Story and its goals.
    Wait for the Verifier Agent to finish.
-5. Record the review via `record_execution_run` (`kind: "verify_plan"`,
+6. Record the review via `record_execution_run` (`kind: "verify_plan"`,
    `actor: "story-verifier"`, `iteration`, `issues`, `status: "passed"|"failed"`).
-6. **Loop Condition:**
-   - If **any issues were identified** (`VERDICT: ISSUES_FOUND`): send the
-     exact documented issues back to the **same Planner Agent** via
+7. **Branch on Plan Verification Verdict:**
+   - If `VERDICT: APPROVED`, proceed to Stage 3.
+   - If `VERDICT: ISSUES_FOUND` and `effectivePlanningStrategy === "plan_verify_once"`:
+     Update the story to `status: "blocked"`, `pipelineStage: "failed"`, and a
+     clear `blockerReason` summarizing the Plan Verification failure, call
+     `open_board`, and **cancel/stop processing immediately** (do NOT loop back
+     to the Planner Agent or proceed to Stage 3).
+   - If `VERDICT: ISSUES_FOUND` and `effectivePlanningStrategy === "plan_verify_iterative"`:
+     Send the exact documented issues back to the **same Planner Agent** via
      `send_message` (using its `conversationId`), wait for the revised plan,
      save it with `save_story_plan`, and launch a fresh `story-verifier` to
      re-review. Repeat until `VERDICT: APPROVED` (or `maxReviewIterations`).
-   - Once `VERDICT: APPROVED`, proceed to Stage 3.
 
 ---
 
-## Stage 3: Developer Agent ↔ Verifier Agent (Code Review Loop)
+## Stage 3: Developer Agent & Code Verification (Controlled by `effectiveDevelopmentStrategy`)
 
 1. Update story `pipelineStage: "developing"`.
 2. **Launch Developer Agent:** Call `invoke_subagent` with:
    - `TypeName: "story-developer"`
    - `Role: "Developer Agent"`
    - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
-   - Prompt containing the approved execution plan path & text, the User Story,
-     **all attached User Story artifacts**, the exact working directory
-     (`worktreePath` or `workspacePath`), and the feature branch name.
+   - Prompt containing the User Story, **all attached User Story artifacts**,
+     the exact working directory (`worktreePath` or `workspacePath`), the
+     feature branch name, and the execution-plan context matching
+     `effectivePlanningStrategy`:
+     - `plan_verify_iterative` / `plan_verify_once`: pass the verified/approved
+       execution plan path & text.
+     - `plan_only`: pass the saved (unverified) execution plan path & text
+       produced by the Planner Agent.
+     - `no_planning`: explicitly state that `No planning` is active (no
+       execution plan file exists) and instruct the Developer Agent to
+       implement directly from the User Story description, acceptance criteria,
+       attached artifacts, and repository documentation.
    Wait for the Developer Agent to finish.
 3. Record the run via `record_execution_run` (`kind: "implement"`,
-   `actor: "story-developer"`, `nextPipelineStage: "verifying_code"`,
-   `nextStoryStatus: "validating"`).
-4. **Launch Verifier Agent (Code Review Mode):** Call `invoke_subagent` with:
+   `actor: "story-developer"`, `nextStoryStatus: "validating"`, and
+   `nextPipelineStage: "building"` if `effectiveDevelopmentStrategy === "develop_build_only"`
+   or `nextPipelineStage: "verifying_code"` otherwise).
+4. **If `effectiveDevelopmentStrategy === "develop_build_only"`:**
+   **Skip Code Verification completely** (do NOT launch `story-verifier` in Code Review Mode) and proceed directly to Stage 4.
+5. **Launch Verifier Agent (Code Review Mode)** *(for `develop_build_verify_iterative` and `develop_build_verify_once`)*: Call `invoke_subagent` with:
    - `TypeName: "story-verifier"`
    - `Role: "Code Verifier Agent"`
    - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt instructing **Mode 2: Code Review**, passing the story,
-     acceptance criteria, **all attached User Story artifacts**, approved plan,
-     base branch, feature branch, and working directory, requiring it to
-     document any:
+     acceptance criteria, **all attached User Story artifacts**, execution plan
+     status/file (verified plan, unverified `plan_only` plan, or explicit
+     `no_planning` notice), base branch, feature branch, and working directory,
+     requiring it to document any:
      1. potential bugs;
      2. violations of architecture, coding standards, or other markdown
         documentation;
@@ -128,20 +183,25 @@ and `config.thinkingLevel` (or read `effectiveModelConfig` directly from
         delivered;
      4. changes beyond the scope of what the User Story called for.
    Wait for the Verifier Agent to finish.
-5. Record the code review via `record_execution_run` (`kind: "verify_code"`,
+6. Record the code review via `record_execution_run` (`kind: "verify_code"`,
    `actor: "story-verifier"`, `iteration`, `issues`, `criterionVerdicts`,
    `status: "passed"|"failed"`).
-6. **Loop Condition:**
-   - If **any issues were identified** (`VERDICT: ISSUES_FOUND`): send the
-     exact documented issues back to the **same Developer Agent** via
+7. **Branch on Code Verification Verdict:**
+   - If `VERDICT: APPROVED`, proceed to Stage 4.
+   - If `VERDICT: ISSUES_FOUND` and `effectiveDevelopmentStrategy === "develop_build_verify_once"`:
+     Update the story to `status: "blocked"`, `pipelineStage: "failed"`, and a
+     clear `blockerReason` summarizing the Code Verification failure, call
+     `open_board`, and **cancel/stop processing immediately** (do NOT loop back
+     to the Developer Agent or proceed to Stage 4).
+   - If `VERDICT: ISSUES_FOUND` and `effectiveDevelopmentStrategy === "develop_build_verify_iterative"`:
+     Send the exact documented issues back to the **same Developer Agent** via
      `send_message`, wait for fixes, record the fix run, and launch a fresh
      `story-verifier` to re-review. Repeat until `VERDICT: APPROVED` (or
      `maxReviewIterations`).
-   - Once `VERDICT: APPROVED`, proceed to Stage 4.
 
 ---
 
-## Stage 4: Build Agent ↔ Developer Agent (Build Gate Loop)
+## Stage 4: Build Agent (Controlled by `effectiveDevelopmentStrategy`)
 
 1. Update story `pipelineStage: "building"`.
 2. **Launch Build Agent:** Call `invoke_subagent` with:
@@ -155,13 +215,23 @@ and `config.thinkingLevel` (or read `effectiveModelConfig` directly from
    stdout/stderr/exit codes are captured in `.backlog/runs/`.)*
 3. Record the build run via `record_execution_run` (`kind: "build"`,
    `actor: "story-builder"`, `iteration`, `issues`, `status: "passed"|"failed"`).
-4. **Loop Condition:**
-   - If **any build errors or failures were identified** (`VERDICT: ISSUES_FOUND`):
-     send the exact documented build errors back to the **same Developer Agent**
+4. **Branch on Build Verdict:**
+   - If `VERDICT: PASSED`, proceed to Stage 5.
+   - If `VERDICT: ISSUES_FOUND` and `effectiveDevelopmentStrategy === "develop_build_verify_once"`:
+     Update the story to `status: "blocked"`, `pipelineStage: "failed"`, and a
+     clear `blockerReason` summarizing the Build/Test failure, call
+     `open_board`, and **cancel/stop processing immediately** (do NOT loop back
+     to the Developer Agent).
+   - If `VERDICT: ISSUES_FOUND` and `effectiveDevelopmentStrategy === "develop_build_only"`:
+     Send the exact documented build errors back to the **same Developer Agent**
+     via `send_message`, wait for fixes, and re-run **Build Agent** iteratively
+     (up to `maxReviewIterations`, without invoking Code Verifier) until
+     `VERDICT: PASSED`.
+   - If `VERDICT: ISSUES_FOUND` and `effectiveDevelopmentStrategy === "develop_build_verify_iterative"`:
+     Send the exact documented build errors back to the **same Developer Agent**
      via `send_message`, wait for fixes, and re-run **Code Verification** (if
-     code changed materially) and **Build Agent** until `VERDICT: PASSED` (or
-     `maxReviewIterations`).
-   - Once `VERDICT: PASSED`, proceed to Stage 5.
+     code changed materially) and **Build Agent** iteratively (up to
+     `maxReviewIterations`) until `VERDICT: PASSED`.
 
 ---
 

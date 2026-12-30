@@ -9,6 +9,17 @@ import {
   isStoryThinkingLevel,
   resolveStoryModelConfig,
 } from './models.js';
+import {
+  DEFAULT_REPO_DEVELOPMENT_STRATEGY,
+  DEFAULT_REPO_PLANNING_STRATEGY,
+  DEFAULT_STORY_DEVELOPMENT_STRATEGY,
+  DEFAULT_STORY_PLANNING_STRATEGY,
+  isDevelopmentStrategy,
+  isPlanningStrategy,
+  isStoryDevelopmentStrategy,
+  isStoryPlanningStrategy,
+  resolveStoryPipelineStrategies,
+} from './strategies.js';
 import type {
   AcceptanceCriterion,
   ArtifactKind,
@@ -16,6 +27,7 @@ import type {
   CriterionVerdict,
   DailyProgressReport,
   DailyProgressStoryEntry,
+  DevelopmentStrategy,
   Epic,
   EpicStatus,
   ExecutionMode,
@@ -23,17 +35,21 @@ import type {
   ExecutionRunKind,
   GitStrategy,
   PipelineStage,
+  PlanningStrategy,
   Priority,
   ProjectConfig,
   RepoModelSetting,
   RepoThinkingLevel,
   ResolvedStoryModelConfig,
+  ResolvedStoryPipelineStrategies,
   RunSummary,
   Sprint,
   SprintStatus,
   Story,
   StoryArtifact,
+  StoryDevelopmentStrategy,
   StoryModelSetting,
+  StoryPlanningStrategy,
   StoryStatus,
   StoryThinkingLevel,
   ValidationCheckResult,
@@ -270,6 +286,8 @@ export class BacklogStore {
       initIfMissing?: boolean;
       model?: RepoModelSetting;
       thinkingLevel?: RepoThinkingLevel;
+      planningStrategy?: PlanningStrategy;
+      developmentStrategy?: DevelopmentStrategy;
     }
   ): WorkspaceEntry {
     const origResolved = normalizePath(originalPath);
@@ -299,7 +317,11 @@ export class BacklogStore {
     if (fs.existsSync(nextResolved)) {
       if (this.isInitialized(nextResolved)) {
         const hasConfigUpdates =
-          Boolean(trimmedName) || updates.model !== undefined || updates.thinkingLevel !== undefined;
+          Boolean(trimmedName) ||
+          updates.model !== undefined ||
+          updates.thinkingLevel !== undefined ||
+          updates.planningStrategy !== undefined ||
+          updates.developmentStrategy !== undefined;
         if (hasConfigUpdates) {
           const cfg = this.readConfig(nextResolved);
           if (trimmedName) {
@@ -312,6 +334,12 @@ export class BacklogStore {
           }
           if (updates.thinkingLevel !== undefined) {
             cfg.thinkingLevel = updates.thinkingLevel;
+          }
+          if (updates.planningStrategy !== undefined) {
+            cfg.planningStrategy = updates.planningStrategy;
+          }
+          if (updates.developmentStrategy !== undefined) {
+            cfg.developmentStrategy = updates.developmentStrategy;
           }
           this.writeConfig(nextResolved, cfg);
         } else if (pathChanged) {
@@ -326,6 +354,8 @@ export class BacklogStore {
           projectName: trimmedName || undefined,
           model: updates.model,
           thinkingLevel: updates.thinkingLevel,
+          planningStrategy: updates.planningStrategy,
+          developmentStrategy: updates.developmentStrategy,
         });
         finalName = cfg.projectName;
       }
@@ -354,12 +384,16 @@ export class BacklogStore {
       let name = w.name;
       let model: RepoModelSetting = 'conversation_default';
       let thinkingLevel: RepoThinkingLevel = 'conversation_default';
+      let planningStrategy: PlanningStrategy = DEFAULT_REPO_PLANNING_STRATEGY;
+      let developmentStrategy: DevelopmentStrategy = DEFAULT_REPO_DEVELOPMENT_STRATEGY;
       if (initialized) {
         try {
           const cfg = this.readConfig(w.path);
           if (cfg.projectName) name = cfg.projectName;
           model = cfg.model;
           thinkingLevel = cfg.thinkingLevel;
+          planningStrategy = cfg.planningStrategy;
+          developmentStrategy = cfg.developmentStrategy;
         } catch {
           // Keep registry display name and defaults
         }
@@ -371,6 +405,8 @@ export class BacklogStore {
         initialized,
         model,
         thinkingLevel,
+        planningStrategy,
+        developmentStrategy,
       };
     });
   }
@@ -437,6 +473,8 @@ export class BacklogStore {
       defaultBaseBranch?: string;
       model?: RepoModelSetting;
       thinkingLevel?: RepoThinkingLevel;
+      planningStrategy?: PlanningStrategy;
+      developmentStrategy?: DevelopmentStrategy;
       buildCommand?: string;
       testCommand?: string;
       deployCommand?: string;
@@ -465,6 +503,8 @@ export class BacklogStore {
       if (opts?.defaultBaseBranch !== undefined) config.defaultBaseBranch = opts.defaultBaseBranch || undefined;
       if (opts?.model !== undefined) config.model = opts.model;
       if (opts?.thinkingLevel !== undefined) config.thinkingLevel = opts.thinkingLevel;
+      if (opts?.planningStrategy !== undefined) config.planningStrategy = opts.planningStrategy;
+      if (opts?.developmentStrategy !== undefined) config.developmentStrategy = opts.developmentStrategy;
       if (opts?.buildCommand !== undefined) config.buildCommand = opts.buildCommand;
       if (opts?.testCommand !== undefined) config.testCommand = opts.testCommand;
       if (opts?.deployCommand !== undefined) config.deployCommand = opts.deployCommand;
@@ -483,6 +523,8 @@ export class BacklogStore {
         defaultBaseBranch: opts?.defaultBaseBranch || gitInfo.branch || 'main',
         model: opts?.model ?? 'conversation_default',
         thinkingLevel: opts?.thinkingLevel ?? 'conversation_default',
+        planningStrategy: opts?.planningStrategy ?? DEFAULT_REPO_PLANNING_STRATEGY,
+        developmentStrategy: opts?.developmentStrategy ?? DEFAULT_REPO_DEVELOPMENT_STRATEGY,
         buildCommand: opts?.buildCommand ?? '',
         testCommand: opts?.testCommand ?? '',
         deployCommand: opts?.deployCommand ?? '',
@@ -506,6 +548,8 @@ export class BacklogStore {
       defaultBaseBranch?: string;
       model?: RepoModelSetting;
       thinkingLevel?: RepoThinkingLevel;
+      planningStrategy?: PlanningStrategy;
+      developmentStrategy?: DevelopmentStrategy;
       buildCommand?: string;
       testCommand?: string;
       deployCommand?: string;
@@ -534,6 +578,12 @@ export class BacklogStore {
       defaultBaseBranch: raw.defaultBaseBranch,
       model: isRepoModelSetting(raw.model) ? raw.model : 'conversation_default',
       thinkingLevel: isRepoThinkingLevel(raw.thinkingLevel) ? raw.thinkingLevel : 'conversation_default',
+      planningStrategy: isPlanningStrategy(raw.planningStrategy)
+        ? raw.planningStrategy
+        : DEFAULT_REPO_PLANNING_STRATEGY,
+      developmentStrategy: isDevelopmentStrategy(raw.developmentStrategy)
+        ? raw.developmentStrategy
+        : DEFAULT_REPO_DEVELOPMENT_STRATEGY,
       buildCommand: raw.buildCommand ?? '',
       testCommand: raw.testCommand ?? '',
       deployCommand: raw.deployCommand ?? '',
@@ -565,6 +615,8 @@ export class BacklogStore {
         | 'defaultBaseBranch'
         | 'model'
         | 'thinkingLevel'
+        | 'planningStrategy'
+        | 'developmentStrategy'
         | 'buildCommand'
         | 'testCommand'
         | 'deployCommand'
@@ -581,6 +633,8 @@ export class BacklogStore {
     if (patch.defaultBaseBranch !== undefined) cfg.defaultBaseBranch = patch.defaultBaseBranch || undefined;
     if (patch.model !== undefined) cfg.model = patch.model;
     if (patch.thinkingLevel !== undefined) cfg.thinkingLevel = patch.thinkingLevel;
+    if (patch.planningStrategy !== undefined) cfg.planningStrategy = patch.planningStrategy;
+    if (patch.developmentStrategy !== undefined) cfg.developmentStrategy = patch.developmentStrategy;
     if (patch.buildCommand !== undefined) cfg.buildCommand = patch.buildCommand;
     if (patch.testCommand !== undefined) cfg.testCommand = patch.testCommand;
     if (patch.deployCommand !== undefined) cfg.deployCommand = patch.deployCommand;
@@ -856,6 +910,12 @@ export class BacklogStore {
         priority: (data.priority as Priority) ?? 'medium',
         model: isStoryModelSetting(data.model) ? data.model : 'repo_default',
         thinkingLevel: isStoryThinkingLevel(data.thinkingLevel) ? data.thinkingLevel : 'repo_default',
+        planningStrategy: isStoryPlanningStrategy(data.planningStrategy)
+          ? data.planningStrategy
+          : DEFAULT_STORY_PLANNING_STRATEGY,
+        developmentStrategy: isStoryDevelopmentStrategy(data.developmentStrategy)
+          ? data.developmentStrategy
+          : DEFAULT_STORY_DEVELOPMENT_STRATEGY,
         points: typeof data.points === 'number' ? data.points : undefined,
         queueOrder: typeof data.queueOrder === 'number' ? data.queueOrder : undefined,
         labels: Array.isArray(data.labels) ? data.labels.map(String) : [],
@@ -906,19 +966,29 @@ export class BacklogStore {
     return resolveStoryModelConfig(story, cfg);
   }
 
+  getEffectivePipelineStrategies(workspacePath: string, story: Story): ResolvedStoryPipelineStrategies {
+    const cfg = this.readConfig(workspacePath);
+    return resolveStoryPipelineStrategies(story, cfg);
+  }
+
   saveStoryPlan(
     workspacePath: string,
     storyId: string,
     planMarkdown: string,
-    pipelineStage: PipelineStage = 'verifying_plan'
+    pipelineStage?: PipelineStage
   ): { planFilePath: string; story: Story } {
     const story = this.getStory(workspacePath, storyId);
+    const resolvedStage: PipelineStage =
+      pipelineStage ??
+      (this.getEffectivePipelineStrategies(workspacePath, story).runPlanVerifier
+        ? 'verifying_plan'
+        : 'developing');
     fs.mkdirSync(this.plansDir(workspacePath), { recursive: true });
     const planFilePath = path.join(this.plansDir(workspacePath), `${story.id}-plan.md`);
     fs.writeFileSync(planFilePath, planMarkdown.trim() + '\n', 'utf8');
     const updatedStory = this.updateStory(workspacePath, story.id, {
       planFilePath,
-      pipelineStage,
+      pipelineStage: resolvedStage,
     });
     return { planFilePath, story: updatedStory };
   }
@@ -943,6 +1013,8 @@ export class BacklogStore {
       priority?: Priority;
       model?: StoryModelSetting;
       thinkingLevel?: StoryThinkingLevel;
+      planningStrategy?: StoryPlanningStrategy;
+      developmentStrategy?: StoryDevelopmentStrategy;
       points?: number;
       labels?: string[];
       acceptanceCriteria?: Array<string | { id?: string; text: string; met?: boolean; evidence?: string }>;
@@ -985,6 +1057,8 @@ export class BacklogStore {
       priority: input.priority ?? 'medium',
       model: input.model ?? 'repo_default',
       thinkingLevel: input.thinkingLevel ?? 'repo_default',
+      planningStrategy: input.planningStrategy ?? DEFAULT_STORY_PLANNING_STRATEGY,
+      developmentStrategy: input.developmentStrategy ?? DEFAULT_STORY_DEVELOPMENT_STRATEGY,
       points: input.points,
       queueOrder,
       labels: input.labels ?? [],
@@ -1011,6 +1085,8 @@ export class BacklogStore {
       priority?: Priority;
       model?: StoryModelSetting;
       thinkingLevel?: StoryThinkingLevel;
+      planningStrategy?: StoryPlanningStrategy;
+      developmentStrategy?: StoryDevelopmentStrategy;
       points?: number | null;
       labels?: string[];
       acceptanceCriteria?: Array<string | { id?: string; text: string; met?: boolean; evidence?: string }>;
@@ -1078,6 +1154,8 @@ export class BacklogStore {
       priority: patch.priority ?? existing.priority,
       model: patch.model ?? existing.model,
       thinkingLevel: patch.thinkingLevel ?? existing.thinkingLevel,
+      planningStrategy: patch.planningStrategy ?? existing.planningStrategy,
+      developmentStrategy: patch.developmentStrategy ?? existing.developmentStrategy,
       points: patch.points === null ? undefined : (patch.points ?? existing.points),
       queueOrder,
       labels: patch.labels ?? existing.labels,
@@ -1277,6 +1355,8 @@ export class BacklogStore {
         priority: story.priority,
         model: story.model,
         thinkingLevel: story.thinkingLevel,
+        planningStrategy: story.planningStrategy,
+        developmentStrategy: story.developmentStrategy,
         points: story.points,
         queueOrder: story.queueOrder,
         labels: story.labels,

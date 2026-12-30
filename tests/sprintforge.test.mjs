@@ -755,3 +755,449 @@ test('SprintForge Model & Thinking Level settings (AC-1, AC-2, fallback, schema 
     fs.rmSync(remoteDir, { recursive: true, force: true });
   }
 });
+
+test('SprintForge Planning & Development Strategy settings (AC-1, AC-2, defaults, schema validation, stage transitions, backwards compatibility)', async () => {
+  assert.ok(fs.existsSync(serverBundle), 'Server bundle must exist');
+  assert.ok(fs.existsSync(uiBundle), 'UI single-file bundle must exist');
+
+  // 1. UI bundle label & prompt assertions
+  const uiHtml = fs.readFileSync(uiBundle, 'utf8');
+  for (const expectedText of [
+    'Planning Strategy',
+    'Development Strategy',
+    '<Use Repo default>',
+    '[Recommended] Plan and Verify iteratively',
+    'Plan and Verify (cancel if verification fails)',
+    'Plan only',
+    'No planning',
+    '[Recommended] Develop, Build and Verify iteratively',
+    'Develop, Build and Verify (cancel if verification fails)',
+    'Develop and Build only',
+    'cancel/stop processing',
+    'Skip Planning',
+    'Skip Plan Verification',
+    'Skip Code Verification',
+  ]) {
+    assert.ok(uiHtml.includes(expectedText), `UI bundle should include "${expectedText}"`);
+  }
+
+  // 2. Plugin docs assertions
+  const executeSkillMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'skills', 'sprintforge-execute', 'SKILL.md'),
+    'utf8'
+  );
+  const rulesMd = fs.readFileSync(path.join(rootDir, 'plugin', 'rules', 'AGENTS.md'), 'utf8');
+  const developerAgentMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'agents', 'story-developer.md'),
+    'utf8'
+  );
+  const verifierAgentMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'agents', 'story-verifier.md'),
+    'utf8'
+  );
+  const releaserAgentMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'agents', 'story-releaser.md'),
+    'utf8'
+  );
+
+  for (const token of [
+    'plan_verify_iterative',
+    'plan_verify_once',
+    'plan_only',
+    'no_planning',
+    'develop_build_verify_iterative',
+    'develop_build_verify_once',
+    'develop_build_only',
+  ]) {
+    assert.ok(executeSkillMd.includes(token), `sprintforge-execute SKILL.md should document "${token}"`);
+    assert.ok(rulesMd.includes(token), `plugin/rules/AGENTS.md should document "${token}"`);
+  }
+
+  for (const token of ['plan_only', 'no_planning']) {
+    assert.ok(developerAgentMd.includes(token), `story-developer.md should handle "${token}"`);
+    assert.ok(verifierAgentMd.includes(token), `story-verifier.md should handle "${token}"`);
+  }
+  assert.ok(
+    releaserAgentMd.includes('Planning Strategy') && releaserAgentMd.includes('Development Strategy'),
+    'story-releaser.md should reflect strategy-aware preconditions'
+  );
+
+  const dataDir = makeTempDir('sf-strategy-data-');
+  const { repoDir, remoteDir } = initTempGitRepoWithRemote();
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverBundle, '--data-dir', dataDir, '--html', uiBundle],
+  });
+  const client = new Client({ name: 'sprintforge-strategy-test', version: '0.2.0' });
+
+  async function assertToolRejected(name, args, message) {
+    let rejected = false;
+    try {
+      const res = await client.callTool({ name, arguments: args });
+      if (res.isError) rejected = true;
+    } catch {
+      rejected = true;
+    }
+    assert.equal(rejected, true, message);
+  }
+
+  try {
+    await client.connect(transport);
+
+    // 3. Repo defaults on initialization
+    const initRes = await client.callTool({
+      name: 'init_or_select_workspace',
+      arguments: {
+        workspacePath: repoDir,
+        projectName: 'StrategyTestRepo',
+      },
+    });
+    assert.ok(!initRes.isError);
+    assert.equal(initRes.structuredContent.board.config.planningStrategy, 'plan_verify_iterative');
+    assert.equal(initRes.structuredContent.board.config.developmentStrategy, 'develop_build_verify_iterative');
+    assert.equal(initRes.structuredContent.board.workspaces[0].planningStrategy, 'plan_verify_iterative');
+    assert.equal(initRes.structuredContent.board.workspaces[0].developmentStrategy, 'develop_build_verify_iterative');
+
+    const diskConfig = JSON.parse(fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8'));
+    assert.equal(diskConfig.planningStrategy, 'plan_verify_iterative');
+    assert.equal(diskConfig.developmentStrategy, 'develop_build_verify_iterative');
+
+    // 4. Story defaults on creation
+    const defaultStoryRes = await client.callTool({
+      name: 'create_story',
+      arguments: { title: 'Default Strategy Story', status: 'queued' },
+    });
+    assert.ok(!defaultStoryRes.isError);
+    const sDefault = defaultStoryRes.structuredContent.story;
+    assert.equal(sDefault.planningStrategy, 'repo_default');
+    assert.equal(sDefault.developmentStrategy, 'repo_default');
+
+    // 5. Strict Zod schema validation
+    await assertToolRejected(
+      'init_or_select_workspace',
+      { workspacePath: repoDir, planningStrategy: 'repo_default' },
+      'init_or_select_workspace must reject planningStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'init_or_select_workspace',
+      { workspacePath: repoDir, developmentStrategy: 'repo_default' },
+      'init_or_select_workspace must reject developmentStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'init_or_select_workspace',
+      { workspacePath: repoDir, planningStrategy: 'invalid_plan' },
+      'init_or_select_workspace must reject invalid planningStrategy'
+    );
+    await assertToolRejected(
+      'update_project_config',
+      { planningStrategy: 'repo_default' },
+      'update_project_config must reject planningStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'update_project_config',
+      { developmentStrategy: 'repo_default' },
+      'update_project_config must reject developmentStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'update_project_config',
+      { developmentStrategy: 'invalid_dev' },
+      'update_project_config must reject invalid developmentStrategy'
+    );
+    await assertToolRejected(
+      'app_update_workspace',
+      { originalPath: repoDir, planningStrategy: 'repo_default' },
+      'app_update_workspace must reject planningStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'app_update_workspace',
+      { originalPath: repoDir, developmentStrategy: 'repo_default' },
+      'app_update_workspace must reject developmentStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'app_update_workspace',
+      { originalPath: repoDir, planningStrategy: 'bogus_plan' },
+      'app_update_workspace must reject invalid planningStrategy'
+    );
+    await assertToolRejected(
+      'create_story',
+      { title: 'Invalid Plan Strategy', planningStrategy: 'bogus_plan' },
+      'create_story must reject invalid planningStrategy'
+    );
+    await assertToolRejected(
+      'create_story',
+      { title: 'Invalid Dev Strategy', developmentStrategy: 'bogus_dev' },
+      'create_story must reject invalid developmentStrategy'
+    );
+    await assertToolRejected(
+      'update_story',
+      { id: sDefault.id, planningStrategy: 'bogus_plan' },
+      'update_story must reject invalid planningStrategy'
+    );
+    await assertToolRejected(
+      'update_story',
+      { id: sDefault.id, developmentStrategy: 'bogus_dev' },
+      'update_story must reject invalid developmentStrategy'
+    );
+
+    // 6. AC-1 & AC-2 effective resolution via get_next_queued_story
+    // Case A: Both inherited from Repo defaults (plan_verify_iterative / develop_build_verify_iterative)
+    const peekDefault = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekDefault.structuredContent.story.id, sDefault.id);
+    assert.deepEqual(peekDefault.structuredContent.effectivePipelineStrategies, {
+      storyPlanningStrategy: 'repo_default',
+      storyDevelopmentStrategy: 'repo_default',
+      repoPlanningStrategy: 'plan_verify_iterative',
+      repoDevelopmentStrategy: 'develop_build_verify_iterative',
+      effectivePlanningStrategy: 'plan_verify_iterative',
+      effectiveDevelopmentStrategy: 'develop_build_verify_iterative',
+      runPlanner: true,
+      runPlanVerifier: true,
+      iteratePlanVerification: true,
+      runCodeVerifier: true,
+      iterateCodeVerification: true,
+      iterateBuildFixes: true,
+    });
+    const peekDefaultText = peekDefault.content[0].text;
+    assert.ok(
+      peekDefaultText.includes('Planning Strategy: <Use Repo default> (effective: [Recommended] Plan and Verify iteratively)'),
+      'summarizeStory should annotate inherited effective Planning Strategy'
+    );
+    assert.ok(
+      peekDefaultText.includes('Development Strategy: <Use Repo default> (effective: [Recommended] Develop, Build and Verify iteratively)'),
+      'summarizeStory should annotate inherited effective Development Strategy'
+    );
+
+    // Case B: Both inherited after Repo config updated to plan_verify_once / develop_build_verify_once
+    const cfgOnceRes = await client.callTool({
+      name: 'update_project_config',
+      arguments: {
+        planningStrategy: 'plan_verify_once',
+        developmentStrategy: 'develop_build_verify_once',
+      },
+    });
+    assert.ok(!cfgOnceRes.isError);
+    assert.equal(cfgOnceRes.structuredContent.config.planningStrategy, 'plan_verify_once');
+    assert.equal(cfgOnceRes.structuredContent.config.developmentStrategy, 'develop_build_verify_once');
+
+    const peekOnce = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.deepEqual(peekOnce.structuredContent.effectivePipelineStrategies, {
+      storyPlanningStrategy: 'repo_default',
+      storyDevelopmentStrategy: 'repo_default',
+      repoPlanningStrategy: 'plan_verify_once',
+      repoDevelopmentStrategy: 'develop_build_verify_once',
+      effectivePlanningStrategy: 'plan_verify_once',
+      effectiveDevelopmentStrategy: 'develop_build_verify_once',
+      runPlanner: true,
+      runPlanVerifier: true,
+      iteratePlanVerification: false,
+      runCodeVerifier: true,
+      iterateCodeVerification: false,
+      iterateBuildFixes: false,
+    });
+    const peekOnceText = peekOnce.content[0].text;
+    assert.ok(
+      peekOnceText.includes('Planning Strategy: <Use Repo default> (effective: Plan and Verify (cancel if verification fails))'),
+      'summarizeStory should reflect updated inherited Planning Strategy'
+    );
+    assert.ok(
+      peekOnceText.includes('Development Strategy: <Use Repo default> (effective: Develop, Build and Verify (cancel if verification fails))'),
+      'summarizeStory should reflect updated inherited Development Strategy'
+    );
+
+    // Case C: Story overriding planningStrategy: 'plan_only' while inheriting developmentStrategy: 'repo_default'
+    const sPlanOnly = (
+      await client.callTool({
+        name: 'create_story',
+        arguments: {
+          title: 'Plan Only Override Story',
+          status: 'queued',
+          planningStrategy: 'plan_only',
+          developmentStrategy: 'repo_default',
+        },
+      })
+    ).structuredContent.story;
+
+    // Case D: Story overriding planningStrategy: 'no_planning' and developmentStrategy: 'develop_build_only'
+    const sNoPlanBuildOnly = (
+      await client.callTool({
+        name: 'create_story',
+        arguments: {
+          title: 'No Plan Build Only Story',
+          status: 'queued',
+          planningStrategy: 'no_planning',
+          developmentStrategy: 'develop_build_only',
+        },
+      })
+    ).structuredContent.story;
+
+    await client.callTool({
+      name: 'reorder_queue',
+      arguments: { orderedStoryIds: [sPlanOnly.id, sNoPlanBuildOnly.id, sDefault.id] },
+    });
+    const peekPlanOnly = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekPlanOnly.structuredContent.story.id, sPlanOnly.id);
+    assert.deepEqual(peekPlanOnly.structuredContent.effectivePipelineStrategies, {
+      storyPlanningStrategy: 'plan_only',
+      storyDevelopmentStrategy: 'repo_default',
+      repoPlanningStrategy: 'plan_verify_once',
+      repoDevelopmentStrategy: 'develop_build_verify_once',
+      effectivePlanningStrategy: 'plan_only',
+      effectiveDevelopmentStrategy: 'develop_build_verify_once',
+      runPlanner: true,
+      runPlanVerifier: false,
+      iteratePlanVerification: false,
+      runCodeVerifier: true,
+      iterateCodeVerification: false,
+      iterateBuildFixes: false,
+    });
+    assert.ok(
+      peekPlanOnly.content[0].text.includes('Planning Strategy: Plan only |'),
+      'summarizeStory should show explicit Planning Strategy without effective annotation'
+    );
+
+    await client.callTool({
+      name: 'reorder_queue',
+      arguments: { orderedStoryIds: [sNoPlanBuildOnly.id, sPlanOnly.id, sDefault.id] },
+    });
+    const peekNoPlan = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekNoPlan.structuredContent.story.id, sNoPlanBuildOnly.id);
+    assert.deepEqual(peekNoPlan.structuredContent.effectivePipelineStrategies, {
+      storyPlanningStrategy: 'no_planning',
+      storyDevelopmentStrategy: 'develop_build_only',
+      repoPlanningStrategy: 'plan_verify_once',
+      repoDevelopmentStrategy: 'develop_build_verify_once',
+      effectivePlanningStrategy: 'no_planning',
+      effectiveDevelopmentStrategy: 'develop_build_only',
+      runPlanner: false,
+      runPlanVerifier: false,
+      iteratePlanVerification: false,
+      runCodeVerifier: false,
+      iterateCodeVerification: false,
+      iterateBuildFixes: true,
+    });
+
+    // Verify update_story accepts all valid strategies
+    const updatedStoryRes = await client.callTool({
+      name: 'update_story',
+      arguments: {
+        id: sDefault.id,
+        planningStrategy: 'plan_verify_iterative',
+        developmentStrategy: 'develop_build_verify_iterative',
+      },
+    });
+    assert.ok(!updatedStoryRes.isError);
+    assert.equal(updatedStoryRes.structuredContent.story.planningStrategy, 'plan_verify_iterative');
+    assert.equal(updatedStoryRes.structuredContent.story.developmentStrategy, 'develop_build_verify_iterative');
+
+    // 7. Backend stage transitions honoring Planning Strategy
+    // 7a. prepare_story_git on no_planning -> pipelineStage === 'developing'
+    const prepNoPlan = await client.callTool({
+      name: 'prepare_story_git',
+      arguments: { storyId: sNoPlanBuildOnly.id, requireFeatureBranch: true },
+    });
+    assert.ok(!prepNoPlan.isError);
+    assert.equal(prepNoPlan.structuredContent.gitResult.ok, true);
+    assert.equal(prepNoPlan.structuredContent.story.pipelineStage, 'developing');
+
+    // 7b. prepare_story_git on plan_only -> 'planning', then save_story_plan (default stage) -> 'developing'
+    const prepPlanOnly = await client.callTool({
+      name: 'prepare_story_git',
+      arguments: { storyId: sPlanOnly.id, requireFeatureBranch: true },
+    });
+    assert.ok(!prepPlanOnly.isError);
+    assert.equal(prepPlanOnly.structuredContent.story.pipelineStage, 'planning');
+
+    const savePlanOnlyRes = await client.callTool({
+      name: 'save_story_plan',
+      arguments: { storyId: sPlanOnly.id, planMarkdown: '# Plan for plan_only story' },
+    });
+    assert.ok(!savePlanOnlyRes.isError);
+    assert.equal(savePlanOnlyRes.structuredContent.story.pipelineStage, 'developing');
+
+    // 7c. save_story_plan on plan_verify_iterative / plan_verify_once -> 'verifying_plan'
+    const savePlanVerifyRes = await client.callTool({
+      name: 'save_story_plan',
+      arguments: { storyId: sDefault.id, planMarkdown: '# Plan for plan_verify_iterative story' },
+    });
+    assert.ok(!savePlanVerifyRes.isError);
+    assert.equal(savePlanVerifyRes.structuredContent.story.pipelineStage, 'verifying_plan');
+
+    // Also test plan_verify_once (via repo_default inheritance)
+    const sInheritedOnce = (
+      await client.callTool({
+        name: 'create_story',
+        arguments: { title: 'Inherited Plan Verify Once', status: 'ready' },
+      })
+    ).structuredContent.story;
+    const savePlanVerifyOnceRes = await client.callTool({
+      name: 'save_story_plan',
+      arguments: { storyId: sInheritedOnce.id, planMarkdown: '# Plan for plan_verify_once story' },
+    });
+    assert.ok(!savePlanVerifyOnceRes.isError);
+    assert.equal(savePlanVerifyOnceRes.structuredContent.story.pipelineStage, 'verifying_plan');
+
+    // 8. Repo Edit persistence via app_update_workspace
+    const wsUpdate = await client.callTool({
+      name: 'app_update_workspace',
+      arguments: {
+        originalPath: repoDir,
+        planningStrategy: 'no_planning',
+        developmentStrategy: 'develop_build_only',
+      },
+    });
+    assert.ok(!wsUpdate.isError);
+    assert.equal(wsUpdate.structuredContent.board.config.planningStrategy, 'no_planning');
+    assert.equal(wsUpdate.structuredContent.board.config.developmentStrategy, 'develop_build_only');
+    assert.equal(wsUpdate.structuredContent.board.workspaces[0].planningStrategy, 'no_planning');
+    assert.equal(wsUpdate.structuredContent.board.workspaces[0].developmentStrategy, 'develop_build_only');
+
+    const diskConfigAfterWsEdit = JSON.parse(
+      fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8')
+    );
+    assert.equal(diskConfigAfterWsEdit.planningStrategy, 'no_planning');
+    assert.equal(diskConfigAfterWsEdit.developmentStrategy, 'develop_build_only');
+
+    // 9. Backwards compatibility with legacy config.json and legacy story .md
+    const legacyConfig = { ...diskConfigAfterWsEdit };
+    delete legacyConfig.planningStrategy;
+    delete legacyConfig.developmentStrategy;
+    fs.writeFileSync(
+      path.join(repoDir, '.backlog', 'config.json'),
+      JSON.stringify(legacyConfig, null, 2) + '\n',
+      'utf8'
+    );
+
+    const legacyStoryMd = [
+      '---',
+      'id: STORY-099',
+      'title: Legacy Story Without Strategies',
+      'status: ready',
+      'priority: medium',
+      'labels: []',
+      'acceptanceCriteria: []',
+      'validationCommands: []',
+      'createdAt: 2025-01-01T00:00:00.000Z',
+      'updatedAt: 2025-01-01T00:00:00.000Z',
+      '---',
+      '',
+      'Legacy story body.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(repoDir, '.backlog', 'stories', 'STORY-099.md'), legacyStoryMd, 'utf8');
+
+    const legacyBoardRes = await client.callTool({ name: 'get_board_state', arguments: {} });
+    const legacyBoard = legacyBoardRes.structuredContent.board;
+    assert.equal(legacyBoard.config.planningStrategy, 'plan_verify_iterative');
+    assert.equal(legacyBoard.config.developmentStrategy, 'develop_build_verify_iterative');
+    const legacyStory = legacyBoard.stories.find((s) => s.id === 'STORY-099');
+    assert.ok(legacyStory, 'Legacy STORY-099 should be loaded');
+    assert.equal(legacyStory.planningStrategy, 'repo_default');
+    assert.equal(legacyStory.developmentStrategy, 'repo_default');
+  } finally {
+    await client.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,21 @@
+{
+  "id": "RUN-008",
+  "storyId": "STORY-002",
+  "kind": "verify_plan",
+  "status": "failed",
+  "actor": "story-verifier",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "d1371370-9c28-498b-a6ad-662fc959d47f",
+  "gitBranch": "story/story-002-add-planning-strategy-and-development-stra",
+  "summary": "Plan Review iteration 1 VERDICT: ISSUES_FOUND (3 issues: story-releaser.md precondition conflict, saveStoryPlan default stage layering & MCP descriptions, Plan only wording in developer/verifier agents & Edit modal hint placement).",
+  "issues": [
+    "plugin/agents/story-releaser.md lines 13-15 require verified Execution Plan and passed Code Verification prior to release, conflicting with Plan only, No planning, and Develop and Build only strategies. Update story-releaser.md to align with the story's effective Planning Strategy and Development Strategy.",
+    "BacklogStore.saveStoryPlan keeps hardcoded verifying_plan default causing layer mismatch and duplicate store.getStory read in server.ts; resolve default pipelineStage inside BacklogStore.saveStoryPlan when omitted, and update MCP tool descriptions in src/server.ts (save_story_plan, update_project_config, update_story, app_update_workspace).",
+    "Update plugin/agents/story-developer.md and plugin/agents/story-verifier.md (Mode 2) to cover all three plan states (approved/verified plan, unverified Plan only plan, and No planning), and move ManageReposModal Edit mode disabled-fields .sf-field-hint beneath Development Strategy."
+  ],
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-30T23:06:35.921Z",
+  "finishedAt": "2026-12-30T23:06:35.921Z"
+}

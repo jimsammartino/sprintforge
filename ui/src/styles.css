@@ -639,6 +639,11 @@ button, select, input, textarea {
   border-color: var(--sf-danger-text);
 }
 
+.sf-step.skipped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
 .sf-issues {
   margin: 6px 0 0;
   padding-left: 18px;

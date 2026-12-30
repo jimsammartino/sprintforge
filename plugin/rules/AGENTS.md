@@ -14,35 +14,51 @@ When working on any Epic, Sprint, or User Story tracked by SprintForge:
   Wireframe), launch `story-artifact-generator` via `invoke_subagent`, attach
   the resulting file via `add_story_artifact` (`generated: true`), and call
   `open_board`.
-- Whenever a queued User Story is processed, honor both its `model` and
-  `thinkingLevel` settings by resolving `"repo_default"` (`<Use Repo default>`)
-  against the Repo's `config.model` / `config.thinkingLevel` (and honoring
-  `"conversation_default"` (`<Use Conversation default>`) by inheriting the
-  active conversation's model family / thinking tier, with `Gemini Carbon`
-  falling back from `(XHigh)` to `(High)`). Pass the resolved `Model` (or omit
-  `Model` when both resolve to `"conversation_default"`) on every
-  `invoke_subagent` call, and strictly follow the `sprintforge-execute`
-  multi-agent pipeline in order, waiting for each agent to finish before
-  proceeding:
+- Whenever a queued User Story is processed, honor its resolved `model`,
+  `thinkingLevel`, `planningStrategy`, and `developmentStrategy` settings by
+  resolving `"repo_default"` (`<Use Repo default>`) against the Repo's
+  `config.model`, `config.thinkingLevel`, `config.planningStrategy`, and
+  `config.developmentStrategy` (and honoring `"conversation_default"`
+  (`<Use Conversation default>`) by inheriting the active conversation's model
+  family / thinking tier, with `Gemini Carbon` falling back from `(XHigh)` to
+  `(High)`). Pass the resolved `Model` (or omit `Model` when both resolve to
+  `"conversation_default"`) on every `invoke_subagent` call, and strictly
+  follow the `sprintforge-execute` multi-agent pipeline in order according to
+  the resolved strategies, waiting for each agent to finish before proceeding:
   1. Create a new Git feature branch named for the User Story (`prepare_story_git`).
-  2. **Planner Agent** (`story-planner`) writes the execution plan (`save_story_plan`).
-  3. **Verifier Agent** (`story-verifier`, Plan Review) audits the plan for
-     architecture/coding-standards/markdown-doc violations, oversights/code
-     issues, and story misinterpretation; loop issues back to Planner Agent
-     until approved.
-  4. **Developer Agent** (`story-developer`) executes the approved plan in the
-     new feature branch.
-  5. **Verifier Agent** (`story-verifier`, Code Review) audits the feature
-     branch changes for bugs, doc/standard violations, story inconsistencies,
-     and out-of-scope edits; loop issues back to Developer Agent until
-     approved.
-  6. **Build Agent** (`story-builder`) builds and tests the feature branch and
-     documents any errors/failures; loop build issues back to Developer Agent
-     until clean.
-  7. **Release Agent** (`story-releaser`) commits, merges, and pushes the
+  2. **Planning Strategy (`effectivePlanningStrategy`):**
+     - `plan_verify_iterative` (default): **Planner Agent** (`story-planner`)
+       writes the execution plan (`save_story_plan`), then **Verifier Agent**
+       (`story-verifier`, Plan Review) audits it and loops issues back to
+       Planner until approved.
+     - `plan_verify_once`: **Planner Agent** writes the execution plan, then
+       **Verifier Agent** (Plan Review) audits it **once**; if verification
+       fails, record the failed run, mark the story `blocked`
+       (`pipelineStage: "failed"`), call `open_board`, and cancel/stop without
+       looping.
+     - `plan_only`: **Planner Agent** writes and saves the execution plan
+       (`pipelineStage: "developing"`); skip Plan Verification completely.
+     - `no_planning`: Skip Planning and Plan Verification completely and
+       proceed directly from feature branch to Development.
+  3. **Development Strategy (`effectiveDevelopmentStrategy`):**
+     - **Developer Agent** (`story-developer`) implements the story in the new
+       feature branch (following the verified plan, the unverified `plan_only`
+       plan, or directly from the story/ACs/artifacts/docs under `no_planning`).
+     - `develop_build_verify_iterative` (default): **Verifier Agent**
+       (`story-verifier`, Code Review) audits changes and loops issues back to
+       Developer until approved, then **Build Agent** (`story-builder`) builds
+       and tests and loops build failures back to Developer (re-verifying code
+       if changed materially) until clean.
+     - `develop_build_verify_once`: **Verifier Agent** (Code Review) runs
+       **once**, then **Build Agent** runs **once**; if either fails, record
+       the failed run, mark the story `blocked` (`pipelineStage: "failed"`),
+       call `open_board`, and cancel/stop without looping.
+     - `develop_build_only`: Skip Code Verification completely; **Build Agent**
+       builds and tests and loops build failures back to Developer until clean.
+  4. **Release Agent** (`story-releaser`) commits, merges, and pushes the
      feature branch, tags the commit with the new version number, and deploys
      the new version.
-  8. Update the User Story's final status according to the Release Agent's
+  5. Update the User Story's final status according to the Release Agent's
      deployment outcome (`done` on success, `blocked` on failure).
 - When using `git_worktree`, execute all edits, verifications, and build/test
   commands inside the story's `worktreePath`.

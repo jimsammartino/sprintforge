@@ -1,0 +1,16 @@
+{
+  "id": "RUN-009",
+  "storyId": "STORY-002",
+  "kind": "plan",
+  "status": "passed",
+  "actor": "story-planner",
+  "iteration": 2,
+  "executionMode": "current_chat",
+  "conversationId": "53d3a939-10cd-4e2f-9b3b-20d2c9c45644",
+  "gitBranch": "story/story-002-add-planning-strategy-and-development-stra",
+  "summary": "Revised STORY-002 execution plan resolving all 3 Plan Verifier issues: added story-releaser.md update, moved strategy-aware saveStoryPlan default stage into BacklogStore + updated MCP descriptions, covered all 3 plan states in developer/verifier agents and relocated ManageReposModal Edit disabled hint.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-30T23:08:31.927Z",
+  "finishedAt": "2026-12-30T23:08:31.927Z"
+}
