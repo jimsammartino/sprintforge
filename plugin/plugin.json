@@ -3,6 +3,12 @@
   "displayName": "SprintForge",
   "description": "Git-native epics, sprints, and user stories inside Antigravity with LLM-guided planning, queued chat or background execution, configurable Git branching/worktrees, and independent validation.",
   "version": "0.1.0",
+  "author": {
+    "name": "James Sammartino",
+    "url": "https://github.com/jimsammartino"
+  },
+  "homepage": "https://github.com/jimsammartino/sprintforge#readme",
+  "repository": "https://github.com/jimsammartino/sprintforge",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open SprintForge for this repository and initialize .backlog/",

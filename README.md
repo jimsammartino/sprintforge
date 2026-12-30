@@ -10,7 +10,7 @@ Git-native Epics, Sprints, and User Stories plugin & MCP App for Antigravity, wi
 ## Install on a New Workstation
 
 ```bash
-git clone <your-repo-url> sprintforge
+git clone https://github.com/jimsammartino/sprintforge.git
 cd sprintforge
 npm ci
 npm run build:deploy
@@ -41,3 +41,7 @@ npm run build:deploy
 | `npm run deploy` | Copy `plugin/` assets and built artifacts into `~/.gemini/config/plugins/sprintforge` |
 | `npm run build:deploy` | Build and deploy in one step |
 | `npm test` | Run the Node test suite (`tests/*.test.mjs`) |
+
+## License
+
+[MIT](./LICENSE)
