@@ -1,6 +1,8 @@
 # SprintForge
 
-Git-native Epics, Sprints, and User Stories plugin & MCP App for Antigravity, with an automated multi-agent delivery pipeline (Planner, Verifier, Developer, Builder, Releaser).
+Git-native Epics, Sprints, and User Stories plugin & MCP App for Antigravity, with an automated, iterative, multi-agent delivery pipeline (Planner, Verifier, Developer, Builder, Releaser).
+
+**Please note** that SprintForge may increase model usage when compared to other development workflows.
 
 ## Prerequisites
 
