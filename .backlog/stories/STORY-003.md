@@ -3,8 +3,8 @@ id: STORY-003
 title: Auto-generate dependency-ordered User Stories for an Epic (with Epic-level artifact attachments)
 epicId: EPIC-001
 sprintId: SPRINT-001
-status: validating
-pipelineStage: releasing
+status: done
+pipelineStage: released
 priority: high
 model: repo_default
 thinkingLevel: repo_default
@@ -74,12 +74,17 @@ acceptanceCriteria:
       compatibility, delete_epic cleanup, UI bundle assertions, and plugin doc sync; tsc exits 0 and 5/5 tests pass.
 validationCommands: []
 planFilePath: C:\Users\jimsa\source\repos\Antigravity\sprintforge\.backlog\plans\STORY-003-plan.md
-gitBranch: story/story-003-auto-generate-dependency-ordered-user-stor
-conversationId: 4448bd08-ebc7-4e7e-8def-8906f9de5dfa
-lastRunId: RUN-023
+gitBranch: main
+conversationId: d7d3732a-e8ad-437a-85e1-b1488a9434e7
+lastRunId: RUN-024
 lastValidationStatus: passed
+releaseVersion: 0.4.0
+releaseTag: v0.4.0
+releaseCommit: f0ae2ebd12811ccb33a858c093b5b058eb113746
+deploymentStatus: succeeded
+completedAt: '2026-12-31T04:18:57.450Z'
 createdAt: '2026-12-31T03:51:30.107Z'
-updatedAt: '2026-12-31T04:17:32.373Z'
+updatedAt: '2026-12-31T04:18:57.850Z'
 ---
 
 Add an automated Epic-to-User-Stories generation capability to SprintForge, along with Epic-level artifact attachments so developers can attach specs, wireframes, diagrams, notes, or other reference files directly to an Epic.
