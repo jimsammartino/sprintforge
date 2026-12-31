@@ -13,8 +13,10 @@ import {
 } from './git.js';
 import { GEMINI_MODELS, formatModelLabel, formatThinkingLabel } from './models.js';
 import {
+  AMBIGUITY_STRATEGIES,
   DEVELOPMENT_STRATEGIES,
   PLANNING_STRATEGIES,
+  formatAmbiguityStrategyLabel,
   formatDevelopmentStrategyLabel,
   formatPlanningStrategyLabel,
 } from './strategies.js';
@@ -56,6 +58,30 @@ const repoPlanningStrategySchema = z.enum(PLANNING_STRATEGIES);
 const storyPlanningStrategySchema = z.enum(['repo_default', ...PLANNING_STRATEGIES]);
 const repoDevelopmentStrategySchema = z.enum(DEVELOPMENT_STRATEGIES);
 const storyDevelopmentStrategySchema = z.enum(['repo_default', ...DEVELOPMENT_STRATEGIES]);
+const repoAmbiguityStrategySchema = z.enum(AMBIGUITY_STRATEGIES);
+const storyAmbiguityStrategySchema = z.enum(['repo_default', ...AMBIGUITY_STRATEGIES]);
+const storyDecisionSourceSchema = z.enum(['joint', 'unilateral']);
+const storyDecisionInputSchema = z.object({
+  question: z.string().trim().min(1).describe('The ambiguity or clarifying question that arose.'),
+  decision: z.string().trim().min(1).describe('The final decision made on the ambiguity.'),
+  source: storyDecisionSourceSchema.describe(
+    '"joint" when decided with the end user; "unilateral" when decided autonomously by an agent.'
+  ),
+  actor: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Optional agent/actor role (e.g. "story-planner", "story-developer", "orchestrator").'),
+  stage: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Optional pipeline stage (e.g. "planning", "developing", "verifying_plan", "verifying_code").'),
+  rationale: z.string().trim().min(1).optional().describe('Optional concise rationale or context for the decision.'),
+  decidedAt: z.string().trim().min(1).optional().describe('Optional ISO-8601 timestamp (defaults to current UTC time).'),
+});
 const epicStatusSchema = z.enum(['planning', 'active', 'completed', 'archived']);
 const sprintStatusSchema = z.enum(['planning', 'active', 'completed']);
 const storyStatusSchema = z.enum([
@@ -143,7 +169,7 @@ function summarizeBoard(board: BoardState): string {
       ? `Model: ${formatModelLabel(board.config.model)} | Thinking: ${formatThinkingLabel(board.config.thinkingLevel)}`
       : '',
     board.config
-      ? `Planning Strategy: ${formatPlanningStrategyLabel(board.config.planningStrategy)} | Development Strategy: ${formatDevelopmentStrategyLabel(board.config.developmentStrategy)}`
+      ? `Planning Strategy: ${formatPlanningStrategyLabel(board.config.planningStrategy)} | Development Strategy: ${formatDevelopmentStrategyLabel(board.config.developmentStrategy)} | Ambiguity Strategy: ${formatAmbiguityStrategyLabel(board.config.ambiguityStrategy)}`
       : '',
     `Epics: ${board.epics.length} | Sprints: ${board.sprints.length} | Stories: ${board.stories.length}${counts ? ` (${counts})` : ''}`,
     `Execution Queue: ${queueIds}`,
@@ -217,6 +243,17 @@ function summarizeStory(
       ? ` (effective: ${formatDevelopmentStrategyLabel(resolvedStrategies.effectiveDevelopmentStrategy)})`
       : ''
   }`;
+  const ambiguityText = `${formatAmbiguityStrategyLabel(story.ambiguityStrategy)}${
+    story.ambiguityStrategy === 'repo_default' && resolvedStrategies
+      ? ` (effective: ${formatAmbiguityStrategyLabel(resolvedStrategies.effectiveAmbiguityStrategy)})`
+      : ''
+  }`;
+  const decisionsLines =
+    story.decisionsMade && story.decisionsMade.length > 0
+      ? `Decisions Made (${story.decisionsMade.length}):\n${story.decisionsMade
+          .map((d) => `  - (${d.id}) [${d.source}] ${d.question} -> ${d.decision}`)
+          .join('\n')}`
+      : '';
   return [
     `${story.id}: ${story.title}`,
     `Status: ${story.status}${story.pipelineStage ? ` | Pipeline: ${story.pipelineStage}` : ''} | Priority: ${story.priority}${story.points !== undefined ? ` | Points: ${story.points}` : ''}${story.epicId ? ` | Epic: ${story.epicId}` : ''}${story.sprintId ? ` | Sprint: ${story.sprintId}` : ''}`,
@@ -224,7 +261,7 @@ function summarizeStory(
     unmetDepsLine,
     `Model: ${modelText} | Thinking: ${thinkingText}`,
     resolvedModel?.subagentModel ? `Effective Subagent Model: ${resolvedModel.subagentModel}` : '',
-    `Planning Strategy: ${planningText} | Development Strategy: ${developmentText}`,
+    `Planning Strategy: ${planningText} | Development Strategy: ${developmentText} | Ambiguity Strategy: ${ambiguityText}`,
     strategy ? `Effective Git Strategy: ${strategy}` : '',
     story.gitBranch ? `Git Branch: ${story.gitBranch}` : '',
     story.worktreePath ? `Worktree: ${story.worktreePath}` : '',
@@ -232,6 +269,7 @@ function summarizeStory(
     story.releaseTag ? `Release: ${story.releaseTag} (${story.deploymentStatus ?? 'unknown'})` : '',
     story.description ? `Description:\n${story.description}` : '',
     artLines,
+    decisionsLines,
     `Acceptance Criteria:\n${acLines}`,
   ]
     .filter(Boolean)
@@ -349,6 +387,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: repoThinkingLevelSchema.optional().describe('Repo-wide default Thinking level (conversation_default, low, medium, high, xhigh; default conversation_default).'),
         planningStrategy: repoPlanningStrategySchema.optional().describe('Repo-wide default Planning Strategy (plan_verify_iterative, plan_verify_once, plan_only, no_planning; default plan_verify_iterative).'),
         developmentStrategy: repoDevelopmentStrategySchema.optional().describe('Repo-wide default Development Strategy (develop_build_verify_iterative, develop_build_verify_once, develop_build_only; default develop_build_verify_iterative).'),
+        ambiguityStrategy: repoAmbiguityStrategySchema.optional().describe('Repo-wide default Ambiguity Strategy (ask_user, best_judgment; default ask_user).'),
         buildCommand: z.string().optional().describe('Default shell command to build the project.'),
         testCommand: z.string().optional().describe('Default shell command to run tests.'),
         deployCommand: z.string().optional().describe('Shell command run by the Release Agent to deploy the new version.'),
@@ -370,6 +409,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: args.thinkingLevel,
         planningStrategy: args.planningStrategy,
         developmentStrategy: args.developmentStrategy,
+        ambiguityStrategy: args.ambiguityStrategy,
         buildCommand: args.buildCommand,
         testCommand: args.testCommand,
         deployCommand: args.deployCommand,
@@ -412,7 +452,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update project configuration',
       description:
-        'Update .backlog/config.json settings (project name, Git strategy, base branch, model, thinkingLevel, planningStrategy, developmentStrategy, build/test/deploy commands, versionFile, tagPrefix, maxReviewIterations, dailyProgressReportRecipients).',
+        'Update .backlog/config.json settings (project name, Git strategy, base branch, model, thinkingLevel, planningStrategy, developmentStrategy, ambiguityStrategy, build/test/deploy commands, versionFile, tagPrefix, maxReviewIterations, dailyProgressReportRecipients).',
       inputSchema: {
         workspacePath: z.string().optional(),
         projectName: z.string().optional(),
@@ -422,6 +462,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: repoThinkingLevelSchema.optional(),
         planningStrategy: repoPlanningStrategySchema.optional().describe('Repo-wide default Planning Strategy (plan_verify_iterative, plan_verify_once, plan_only, no_planning).'),
         developmentStrategy: repoDevelopmentStrategySchema.optional().describe('Repo-wide default Development Strategy (develop_build_verify_iterative, develop_build_verify_once, develop_build_only).'),
+        ambiguityStrategy: repoAmbiguityStrategySchema.optional().describe('Repo-wide default Ambiguity Strategy (ask_user, best_judgment).'),
         buildCommand: z.string().optional(),
         testCommand: z.string().optional(),
         deployCommand: z.string().optional(),
@@ -441,6 +482,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: args.thinkingLevel,
         planningStrategy: args.planningStrategy,
         developmentStrategy: args.developmentStrategy,
+        ambiguityStrategy: args.ambiguityStrategy,
         buildCommand: args.buildCommand,
         testCommand: args.testCommand,
         deployCommand: args.deployCommand,
@@ -454,7 +496,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         content: [
           {
             type: 'text',
-            text: `Updated project config for ${config.projectName} (gitStrategy=${config.gitStrategy}, base=${config.defaultBaseBranch ?? 'main'}, model=${config.model}, thinkingLevel=${config.thinkingLevel}, planningStrategy=${config.planningStrategy}, developmentStrategy=${config.developmentStrategy}, tagPrefix=${config.tagPrefix}, dailyReportRecipients=${config.dailyProgressReportRecipients.length}).`,
+            text: `Updated project config for ${config.projectName} (gitStrategy=${config.gitStrategy}, base=${config.defaultBaseBranch ?? 'main'}, model=${config.model}, thinkingLevel=${config.thinkingLevel}, planningStrategy=${config.planningStrategy}, developmentStrategy=${config.developmentStrategy}, ambiguityStrategy=${config.ambiguityStrategy}, tagPrefix=${config.tagPrefix}, dailyReportRecipients=${config.dailyProgressReportRecipients.length}).`,
           },
         ],
         structuredContent: { config, board },
@@ -798,6 +840,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: storyThinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (repo_default, low, medium, high, xhigh; default repo_default).'),
         planningStrategy: storyPlanningStrategySchema.optional().describe('Planning Strategy when processing this story (repo_default, plan_verify_iterative, plan_verify_once, plan_only, no_planning; default repo_default).'),
         developmentStrategy: storyDevelopmentStrategySchema.optional().describe('Development Strategy when processing this story (repo_default, develop_build_verify_iterative, develop_build_verify_once, develop_build_only; default repo_default).'),
+        ambiguityStrategy: storyAmbiguityStrategySchema.optional().describe('Ambiguity Strategy when processing this story (repo_default, ask_user, best_judgment; default repo_default).'),
         points: z.number().int().min(0).max(100).optional(),
         labels: z.array(z.string()).optional(),
         dependsOn: z
@@ -830,7 +873,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update user story',
       description:
-        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, model, thinkingLevel, planningStrategy, developmentStrategy, dependsOn, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
+        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, model, thinkingLevel, planningStrategy, developmentStrategy, ambiguityStrategy, dependsOn, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
       inputSchema: {
         workspacePath: z.string().optional(),
         id: z.string().min(1),
@@ -845,6 +888,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: storyThinkingLevelSchema.optional().describe('Gemini model Thinking level when processing this story (repo_default, low, medium, high, xhigh).'),
         planningStrategy: storyPlanningStrategySchema.optional().describe('Planning Strategy when processing this story (repo_default, plan_verify_iterative, plan_verify_once, plan_only, no_planning).'),
         developmentStrategy: storyDevelopmentStrategySchema.optional().describe('Development Strategy when processing this story (repo_default, develop_build_verify_iterative, develop_build_verify_once, develop_build_only).'),
+        ambiguityStrategy: storyAmbiguityStrategySchema.optional().describe('Ambiguity Strategy when processing this story (repo_default, ask_user, best_judgment).'),
         points: z.number().int().min(0).max(100).nullable().optional(),
         labels: z.array(z.string()).optional(),
         dependsOn: z
@@ -976,6 +1020,62 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
           },
         ],
         structuredContent: { removed, story, board },
+      };
+    }
+  );
+
+  server.registerTool(
+    'add_story_decision',
+    {
+      title: 'Log ambiguity decision on user story',
+      description:
+        'Append a jointly made or unilateral ambiguity decision idempotently to a User Story read-only Decisions Made list (persisted in .backlog/stories/STORY-xxx.md).',
+      inputSchema: {
+        workspacePath: z.string().optional(),
+        storyId: z.string().min(1),
+        question: z.string().trim().min(1).describe('The ambiguity or clarifying question that arose.'),
+        decision: z.string().trim().min(1).describe('The final decision made on the ambiguity.'),
+        source: storyDecisionSourceSchema.describe(
+          '"joint" when decided with the end user; "unilateral" when decided autonomously by an agent.'
+        ),
+        actor: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe('Optional agent/actor role (e.g. "story-planner", "story-developer", "orchestrator").'),
+        stage: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe('Optional pipeline stage (e.g. "planning", "developing", "verifying_plan", "verifying_code").'),
+        rationale: z.string().trim().min(1).optional().describe('Optional concise rationale or context for the decision.'),
+        decidedAt: z.string().trim().min(1).optional().describe('Optional ISO-8601 timestamp (defaults to current UTC time).'),
+      },
+    },
+    async (args) => {
+      const ws = requireWorkspace(args.workspacePath);
+      const { decision, deduplicated, story } = store.addStoryDecision(ws, args.storyId, {
+        question: args.question,
+        decision: args.decision,
+        source: args.source,
+        actor: args.actor,
+        stage: args.stage,
+        rationale: args.rationale,
+        decidedAt: args.decidedAt,
+      });
+      const board = store.getBoardState(ws);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: deduplicated
+              ? `Decision ${decision.id} was already logged on ${story.id} (deduplicated): [${decision.source}] ${decision.question} -> ${decision.decision}`
+              : `Logged decision ${decision.id} on ${story.id}: [${decision.source}] ${decision.question} -> ${decision.decision}`,
+          },
+        ],
+        structuredContent: { decision, deduplicated, story, board },
       };
     }
   );
@@ -1401,7 +1501,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Record pipeline agent run',
       description:
-        'Persist an agent stage run (plan, verify_plan, implement, verify_code, build, release, validate) into .backlog/runs/RUN-xxx.json, capture documented issues & acceptance criteria verdicts, and optionally advance story status and pipelineStage.',
+        'Persist an agent stage run (plan, verify_plan, implement, verify_code, build, release, validate) into .backlog/runs/RUN-xxx.json, capture documented issues & acceptance criteria verdicts, optionally append ambiguity decisions to the story Decisions Made list, and optionally advance story status and pipelineStage.',
       inputSchema: {
         workspacePath: z.string().optional(),
         storyId: z.string().min(1),
@@ -1426,6 +1526,10 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         nextStoryStatus: storyStatusSchema.optional(),
         nextPipelineStage: pipelineStageSchema.optional(),
         blockerReason: z.string().optional(),
+        decisions: z
+          .array(storyDecisionInputSchema)
+          .optional()
+          .describe('Optional ambiguity decisions made during this stage to append (idempotently) to the story Decisions Made list.'),
       },
     },
     async (args) => {
@@ -1436,7 +1540,12 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
       const diffSummary = args.includeGitDiff !== false ? getDiffSummary(targetCwd, cfg.defaultBaseBranch) : undefined;
       const gitInfo = inspectGit(targetCwd);
 
-      const { run, story: updatedStory } = store.recordRun(ws, {
+      const {
+        run,
+        story: updatedStory,
+        addedDecisions,
+        deduplicatedDecisions,
+      } = store.recordRun(ws, {
         storyId: args.storyId,
         kind: args.kind,
         status: args.status,
@@ -1453,17 +1562,24 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         nextStoryStatus: args.nextStoryStatus,
         nextPipelineStage: args.nextPipelineStage,
         blockerReason: args.blockerReason,
+        decisions: args.decisions,
       });
 
       const board = store.getBoardState(ws);
+      const decisionsNote =
+        addedDecisions.length > 0 || deduplicatedDecisions.length > 0
+          ? ` (logged ${addedDecisions.length} new decision${addedDecisions.length === 1 ? '' : 's'}${
+              deduplicatedDecisions.length > 0 ? `, ${deduplicatedDecisions.length} deduplicated` : ''
+            })`
+          : '';
       return {
         content: [
           {
             type: 'text',
-            text: `Recorded ${run.id} (${run.kind}/${run.status}) for ${updatedStory.id} -> status=${updatedStory.status}, stage=${updatedStory.pipelineStage ?? 'idle'}.`,
+            text: `Recorded ${run.id} (${run.kind}/${run.status}) for ${updatedStory.id} -> status=${updatedStory.status}, stage=${updatedStory.pipelineStage ?? 'idle'}${decisionsNote}.`,
           },
         ],
-        structuredContent: { run, story: updatedStory, board },
+        structuredContent: { run, story: updatedStory, addedDecisions, deduplicatedDecisions, board },
       };
     }
   );
@@ -1496,7 +1612,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update registered repository',
       description:
-        'Update a registered SprintForge repository entry (display name, local path, and/or repo-wide model, thinkingLevel, planningStrategy & developmentStrategy). Syncs .backlog/config.json when initialized.',
+        'Update a registered SprintForge repository entry (display name, local path, and/or repo-wide model, thinkingLevel, planningStrategy, developmentStrategy & ambiguityStrategy). Syncs .backlog/config.json when initialized.',
       inputSchema: {
         originalPath: z.string().min(1),
         workspacePath: z.string().min(1).optional(),
@@ -1506,6 +1622,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: repoThinkingLevelSchema.optional(),
         planningStrategy: repoPlanningStrategySchema.optional().describe('Repo-wide default Planning Strategy (plan_verify_iterative, plan_verify_once, plan_only, no_planning).'),
         developmentStrategy: repoDevelopmentStrategySchema.optional().describe('Repo-wide default Development Strategy (develop_build_verify_iterative, develop_build_verify_once, develop_build_only).'),
+        ambiguityStrategy: repoAmbiguityStrategySchema.optional().describe('Repo-wide default Ambiguity Strategy (ask_user, best_judgment).'),
       },
       _meta: APP_ONLY_META,
     },
@@ -1518,6 +1635,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         thinkingLevel: args.thinkingLevel,
         planningStrategy: args.planningStrategy,
         developmentStrategy: args.developmentStrategy,
+        ambiguityStrategy: args.ambiguityStrategy,
       });
       const board = store.getBoardState();
       return {

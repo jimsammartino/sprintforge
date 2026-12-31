@@ -7,8 +7,10 @@ import {
   formatThinkingLabel,
 } from '../../../src/models';
 import {
+  STORY_AMBIGUITY_STRATEGY_OPTIONS,
   STORY_DEVELOPMENT_STRATEGY_OPTIONS,
   STORY_PLANNING_STRATEGY_OPTIONS,
+  formatAmbiguityStrategyLabel,
   formatDevelopmentStrategyLabel,
   formatPlanningStrategyLabel,
   resolveStoryPipelineStrategies,
@@ -20,6 +22,7 @@ import type {
   PipelineStage,
   Priority,
   Story,
+  StoryAmbiguityStrategy,
   StoryDevelopmentStrategy,
   StoryModelSetting,
   StoryPlanningStrategy,
@@ -132,6 +135,9 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   const [developmentStrategy, setDevelopmentStrategy] = useState<StoryDevelopmentStrategy>(
     story.developmentStrategy ?? 'repo_default'
   );
+  const [ambiguityStrategy, setAmbiguityStrategy] = useState<StoryAmbiguityStrategy>(
+    story.ambiguityStrategy ?? 'repo_default'
+  );
   const [epicId, setEpicId] = useState(story.epicId ?? '');
   const [sprintId, setSprintId] = useState(story.sprintId ?? '');
   const [points, setPoints] = useState(story.points !== undefined ? String(story.points) : '');
@@ -174,6 +180,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
     setThinkingLevel(story.thinkingLevel ?? 'repo_default');
     setPlanningStrategy(story.planningStrategy ?? 'repo_default');
     setDevelopmentStrategy(story.developmentStrategy ?? 'repo_default');
+    setAmbiguityStrategy(story.ambiguityStrategy ?? 'repo_default');
     setEpicId(story.epicId ?? '');
     setSprintId(story.sprintId ?? '');
     setPoints(story.points !== undefined ? String(story.points) : '');
@@ -197,6 +204,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
     if (thinkingLevel !== (story.thinkingLevel ?? 'repo_default')) return true;
     if (planningStrategy !== (story.planningStrategy ?? 'repo_default')) return true;
     if (developmentStrategy !== (story.developmentStrategy ?? 'repo_default')) return true;
+    if (ambiguityStrategy !== (story.ambiguityStrategy ?? 'repo_default')) return true;
     if (epicId !== (story.epicId ?? '')) return true;
     if (sprintId !== (story.sprintId ?? '')) return true;
     if (points.trim() !== (story.points !== undefined ? String(story.points) : '')) return true;
@@ -237,6 +245,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
     thinkingLevel,
     planningStrategy,
     developmentStrategy,
+    ambiguityStrategy,
     epicId,
     sprintId,
     points,
@@ -281,7 +290,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   })();
 
   const resolvedStrategies = resolveStoryPipelineStrategies(
-    { planningStrategy, developmentStrategy },
+    { planningStrategy, developmentStrategy, ambiguityStrategy },
     board.config
   );
 
@@ -320,6 +329,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
       thinkingLevel,
       planningStrategy,
       developmentStrategy,
+      ambiguityStrategy,
       epicId: epicId || null,
       sprintId: sprintId || null,
       points: Number.isNaN(parsedPoints as number) ? null : parsedPoints,
@@ -351,6 +361,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   };
 
   const artifacts = story.artifacts ?? [];
+  const decisions = story.decisionsMade ?? [];
 
   const metCount = criteria.filter((c) => c.met).length;
   const pendingTargetStory =
@@ -623,6 +634,26 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
             )}
           </div>
 
+          <div className="sf-field">
+            <label className="sf-label">Ambiguity Strategy</label>
+            <select
+              className="sf-select"
+              value={ambiguityStrategy}
+              onChange={(e) => setAmbiguityStrategy(e.target.value as StoryAmbiguityStrategy)}
+            >
+              {STORY_AMBIGUITY_STRATEGY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {ambiguityStrategy === 'repo_default' && board.config && (
+              <div className="sf-field-hint">
+                Repo default: {formatAmbiguityStrategyLabel(board.config.ambiguityStrategy)}
+              </div>
+            )}
+          </div>
+
           <div className="sf-grid-2">
             <div className="sf-field">
               <label className="sf-label">Story Points</label>
@@ -888,6 +919,54 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
               />
             </div>
           )}
+
+          {/* Read-only Decisions Made section */}
+          <div className="sf-field sf-decisions-section">
+            <div className="sf-card-top" style={{ marginBottom: 4 }}>
+              <label className="sf-label" style={{ margin: 0 }}>
+                Decisions Made ({decisions.length})
+              </label>
+              <span className="sf-pill">Read-only</span>
+            </div>
+            {decisions.length === 0 ? (
+              <div
+                className="sf-muted"
+                style={{
+                  fontSize: 11.5,
+                  padding: '6px 8px',
+                  border: '1px dashed var(--sf-border-2)',
+                  borderRadius: 6,
+                }}
+              >
+                No ambiguity decisions logged yet.
+              </div>
+            ) : (
+              <div className="sf-decision-list">
+                {decisions.map((dec) => (
+                  <div key={dec.id} className="sf-decision-card">
+                    <div className="sf-decision-head">
+                      <span className="sf-id">{dec.id}</span>
+                      <span className={`sf-pill ${dec.source === 'joint' ? 'info' : 'warning'}`}>
+                        {dec.source === 'joint' ? 'Joint (User)' : 'Unilateral (Agent)'}
+                      </span>
+                      {dec.stage && <span className="sf-pill">{dec.stage}</span>}
+                      {dec.actor && <span className="sf-pill">{dec.actor}</span>}
+                      <span className="sf-decision-time">{new Date(dec.decidedAt).toLocaleString()}</span>
+                    </div>
+                    <div className="sf-decision-question">
+                      <strong>Question:</strong> {dec.question}
+                    </div>
+                    <div className="sf-decision-answer">
+                      <strong>Decision:</strong> {dec.decision}
+                    </div>
+                    {dec.rationale && (
+                      <div className="sf-decision-rationale">Rationale: {dec.rationale}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="sf-drawer-foot">

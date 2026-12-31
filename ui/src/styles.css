@@ -1039,3 +1039,54 @@ button, select, input, textarea {
   justify-content: flex-end;
   margin-top: 2px;
 }
+
+/* Read-only Decisions Made section */
+.sf-decisions-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sf-border);
+}
+
+.sf-decision-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sf-decision-card {
+  background: var(--sf-bg);
+  border: 1px solid var(--sf-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sf-decision-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sf-decision-time {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--sf-text-3);
+}
+
+.sf-decision-question {
+  font-size: 12px;
+  color: var(--sf-text-2);
+}
+
+.sf-decision-answer {
+  font-size: 12px;
+  color: var(--sf-text);
+}
+
+.sf-decision-rationale {
+  font-size: 11px;
+  color: var(--sf-text-3);
+}

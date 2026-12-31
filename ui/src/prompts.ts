@@ -1,5 +1,7 @@
 import { formatModelLabel, formatThinkingLabel, resolveStoryModelConfig } from '../../src/models';
 import {
+  formatAmbiguityStrategyLabel,
+  formatAmbiguityStrategyShortLabel,
   formatDevelopmentStrategyLabel,
   formatDevelopmentStrategyShortLabel,
   formatPlanningStrategyLabel,
@@ -26,7 +28,39 @@ function formatStrategyDirective(resolved: ResolvedStoryPipelineStrategies): str
     resolved.storyDevelopmentStrategy === 'repo_default'
       ? `${formatDevelopmentStrategyLabel(resolved.storyDevelopmentStrategy)} (inherited from Repo: ${formatDevelopmentStrategyLabel(resolved.effectiveDevelopmentStrategy)})`
       : formatDevelopmentStrategyLabel(resolved.effectiveDevelopmentStrategy);
-  return `Planning Strategy: ${planningSource} | Development Strategy: ${developmentSource}`;
+  const ambiguitySource =
+    resolved.storyAmbiguityStrategy === 'repo_default'
+      ? `${formatAmbiguityStrategyLabel(resolved.storyAmbiguityStrategy)} (inherited from Repo: ${formatAmbiguityStrategyLabel(resolved.effectiveAmbiguityStrategy)})`
+      : formatAmbiguityStrategyLabel(resolved.effectiveAmbiguityStrategy);
+  return `Planning Strategy: ${planningSource} | Development Strategy: ${developmentSource} | Ambiguity Strategy: ${ambiguitySource}`;
+}
+
+function formatDecisionsMadeSection(story: Story): string {
+  if (!story.decisionsMade || story.decisionsMade.length === 0) return '';
+  return `Prior Decisions Made (authoritative — subagents MUST honor these and MUST NOT re-ask already-decided ambiguities):\n${story.decisionsMade
+    .map(
+      (d) =>
+        `- [${d.id}] (${d.source}) Question: ${d.question} -> Decision: ${d.decision}${d.rationale ? ` (Rationale: ${d.rationale})` : ''}`
+    )
+    .join('\n')}`;
+}
+
+function formatAmbiguityDirective(resolved: ResolvedStoryPipelineStrategies, storyId: string): string {
+  if (resolved.effectiveAmbiguityStrategy === 'ask_user') {
+    return [
+      `Ambiguity Handling Direction (\`ask_user\` — \`${formatAmbiguityStrategyLabel('ask_user')}\`):`,
+      `- Pass \`Ambiguity Strategy: ask_user ([Suggested] Ask me if you have any questions)\` (along with any prior Decisions Made) down to EVERY handling subagent (\`story-planner\`, \`story-developer\`, \`story-verifier\`).`,
+      `- Whenever a subagent encounters a genuine ambiguity, instruct it to pause instead of guessing (without finalizing the Execution Plan, implementing the ambiguous area, or emitting a \`VERDICT:\` block) and return a structured \`AMBIGUITIES_NEEDING_USER_INPUT\` section listing each clarifying question and 2+ concrete clickable options (placing the best option first prefixed with \`(Recommended)\`).`,
+      `- Upon receiving \`AMBIGUITIES_NEEDING_USER_INPUT\`, **suspend processing of ${storyId}** (this pause does **NOT** count against \`maxReviewIterations\` and does **NOT** trigger \`plan_verify_once\` or \`develop_build_verify_once\` cancellation), invoke the \`ask_question\` UI options prompt tool so the end user sees clickable option buttons, and wait until a response is received. Treat the end user's response as the final decision on that ambiguity, log it immediately via \`add_story_decision\` (\`storyId: "${storyId}"\`, \`source: "joint"\`, \`question\`, \`decision\`, \`actor\`, \`stage\`, \`rationale\`) and call \`open_board\`, then send the final decision back to the paused agent via \`send_message\` to resume.`,
+      `- When any subagent finishes and returns a \`DECISIONS_MADE\` section, append any newly made decisions to ${storyId} via \`add_story_decision\` (or \`record_execution_run\` \`decisions\`), **skipping decisions already recorded during the \`ask_question\` suspend-resume step or earlier stages** (note: \`add_story_decision\` also deduplicates idempotently), then call \`open_board\`.`,
+    ].join('\n');
+  }
+  return [
+    `Ambiguity Handling Direction (\`best_judgment\` — \`${formatAmbiguityStrategyLabel('best_judgment')}\`):`,
+    `- Pass \`Ambiguity Strategy: best_judgment (Use your best judgment)\` (along with any prior Decisions Made) down to EVERY handling subagent (\`story-planner\`, \`story-developer\`, \`story-verifier\`).`,
+    `- Instruct subagents to resolve ambiguities autonomously using their best judgment without pausing to ask the end user, and to report every unilateral decision in a \`DECISIONS_MADE\` section (question, final decision, rationale, \`source: unilateral\`).`,
+    `- Whenever any subagent finishes and reports decisions in \`DECISIONS_MADE\`, append every newly reported decision (skipping any already logged in prior stages) to ${storyId}'s **Decisions Made** list via \`add_story_decision\` (or \`record_execution_run\` \`decisions\`) and call \`open_board\`.`,
+  ].join('\n');
 }
 
 function formatModelDirective(
@@ -278,7 +312,7 @@ export function buildExecuteStoryPrompt(
 
   stageSteps.push(
     `Launch **Release Agent** (\`story-releaser\`) to follow the repository's \`DEPLOY.md\` runbook if present (or standard commit, merge, push, version tag, and \`deployCommand\` otherwise) and report the exact deployment outcome.`,
-    `Record every executed stage run via \`record_execution_run\`, update ${story.id}'s final status according to the Release Agent's deployment outcome (\`done\` on success, \`blocked\` on failure), and call \`open_board\`.`
+    `Record every executed stage run via \`record_execution_run\`, ensure all jointly made and unilateral ambiguity decisions reported by subagents are logged to ${story.id}'s Decisions Made list via \`add_story_decision\` (or \`record_execution_run\` \`decisions\`), update ${story.id}'s final status according to the Release Agent's deployment outcome (\`done\` on success, \`blocked\` on failure), and call \`open_board\`.`
   );
 
   const numberedSteps = stageSteps.map((step, i) => `${i + 1}. ${step}`);
@@ -288,6 +322,7 @@ export function buildExecuteStoryPrompt(
     `Story: ${story.id} — ${story.title}`,
     formatModelDirective(resolvedModel),
     formatStrategyDirective(resolvedStrategies),
+    formatAmbiguityDirective(resolvedStrategies, story.id),
     `Execution Mode: ${mode} | Feature Branch Strategy: ${branchStrategy} | Base Branch: ${cfg?.defaultBaseBranch ?? 'main'} | Max Review Iterations: ${cfg?.maxReviewIterations ?? 3}`,
     cfg?.buildCommand ? `Build Command: \`${cfg.buildCommand}\`` : '',
     cfg?.testCommand ? `Test Command: \`${cfg.testCommand}\`` : '',
@@ -296,8 +331,9 @@ export function buildExecuteStoryPrompt(
     story.description ? `Description:\n${story.description}` : '',
     formatDependsOnSection(board, story),
     formatArtifactsSection(story),
+    formatDecisionsMadeSection(story),
     `Acceptance Criteria:\n${criteriaText}`,
-    `Execute EVERY stage below in order according to the resolved Planning Strategy and Development Strategy, waiting for each launched agent to finish before proceeding:`,
+    `Execute EVERY stage below in order according to the resolved Planning Strategy, Development Strategy, and Ambiguity Strategy, waiting for each launched agent to finish before proceeding:`,
     ...numberedSteps,
   ]
     .filter(Boolean)
@@ -319,14 +355,14 @@ export function buildRunQueuePrompt(board: BoardState, sprintId?: string): strin
             : 'conversation default (omit Model)';
       const depsSuffix =
         s.dependsOn && s.dependsOn.length > 0 ? ` | Depends On: ${s.dependsOn.join(', ')}` : '';
-      return `${idx + 1}. ${s.id}: ${s.title} [Model: ${formatModelLabel(r.storyModel)}, Thinking: ${formatThinkingLabel(r.storyThinkingLevel)} -> ${target} | Plan: ${formatPlanningStrategyShortLabel(strat.effectivePlanningStrategy)} | Dev: ${formatDevelopmentStrategyShortLabel(strat.effectiveDevelopmentStrategy)}${depsSuffix}]`;
+      return `${idx + 1}. ${s.id}: ${s.title} [Model: ${formatModelLabel(r.storyModel)}, Thinking: ${formatThinkingLabel(r.storyThinkingLevel)} -> ${target} | Plan: ${formatPlanningStrategyShortLabel(strat.effectivePlanningStrategy)} | Dev: ${formatDevelopmentStrategyShortLabel(strat.effectiveDevelopmentStrategy)} | Ambiguity: ${formatAmbiguityStrategyShortLabel(strat.effectiveAmbiguityStrategy)}${depsSuffix}]`;
     })
     .join('\n');
   return [
     `Use the \`sprintforge-execute\` multi-agent delivery pipeline to process the queued SprintForge stories sequentially in workspace \`${board.workspacePath}\`.`,
     sprintId ? `Scope: Sprint ${sprintId}` : 'Scope: All queued stories',
     `Current Queue:\n${list}`,
-    `For each queued story in order: claim the next runnable story via \`get_next_queued_story\` (\`claim: true\`, which automatically skips queued stories whose \`dependsOn\` prerequisites are not yet \`done\`). If \`get_next_queued_story\` returns \`story: null\` with \`blockedByDependencies\`, stop and report the unmet dependencies clearly to the user. Otherwise inspect both \`effectiveModelConfig\` and \`effectivePipelineStrategies\` (resolving \`repo_default\` against Repo \`config.model\`, \`config.thinkingLevel\`, \`config.planningStrategy\`, and \`config.developmentStrategy\`; honoring \`conversation_default\` and applying \`Gemini Carbon\` \`(XHigh)\` → \`(High)\` fallback). On EVERY \`invoke_subagent\` call apply the 4-case Model rule: (A) both concrete → pass \`effectiveModelConfig.subagentModel\`; (B) concrete model + \`conversation_default\` thinking → pass that model with the active conversation's thinking suffix; (C) \`conversation_default\` model + concrete thinking → pass the active conversation's Gemini family with \`thinkingSuffix\`; (D) both \`conversation_default\` → omit \`Model\`. Create the story's named feature branch and execute each story strictly according to its resolved \`effectivePlanningStrategy\` (\`plan_verify_iterative\`, \`plan_verify_once\`, \`plan_only\`, or \`no_planning\`) and \`effectiveDevelopmentStrategy\` (\`develop_build_verify_iterative\`, \`develop_build_verify_once\`, or \`develop_build_only\`) per \`sprintforge-execute\`, followed by Release Agent commit/merge/push/tag/deploy and final story status update. Stop and report immediately if any story becomes \`blocked\`.`,
+    `For each queued story in order: claim the next runnable story via \`get_next_queued_story\` (\`claim: true\`, which automatically skips queued stories whose \`dependsOn\` prerequisites are not yet \`done\`). If \`get_next_queued_story\` returns \`story: null\` with \`blockedByDependencies\`, stop and report the unmet dependencies clearly to the user. Otherwise inspect both \`effectiveModelConfig\` and \`effectivePipelineStrategies\` (resolving \`repo_default\` against Repo \`config.model\`, \`config.thinkingLevel\`, \`config.planningStrategy\`, \`config.developmentStrategy\`, and \`config.ambiguityStrategy\`; honoring \`conversation_default\` and applying \`Gemini Carbon\` \`(XHigh)\` → \`(High)\` fallback). On EVERY \`invoke_subagent\` call apply the 4-case Model rule: (A) both concrete → pass \`effectiveModelConfig.subagentModel\`; (B) concrete model + \`conversation_default\` thinking → pass that model with the active conversation's thinking suffix; (C) \`conversation_default\` model + concrete thinking → pass the active conversation's Gemini family with \`thinkingSuffix\`; (D) both \`conversation_default\` → omit \`Model\`. Pass \`effectiveAmbiguityStrategy\` (\`ask_user\` vs \`best_judgment\`) and any prior \`story.decisionsMade\` down to every handling subagent: when \`ask_user\` is effective and a subagent pauses with \`AMBIGUITIES_NEEDING_USER_INPUT\`, suspend processing of the story (without counting against \`maxReviewIterations\` or triggering \`plan_verify_once\` / \`develop_build_verify_once\` cancellation), show a UI options prompt via \`ask_question\` and wait for the end user's response, log the user's final decision via \`add_story_decision\` (\`source: "joint"\`) + \`open_board\`, and resume the agent via \`send_message\`; in both modes, append all newly reported joint/unilateral decisions from \`DECISIONS_MADE\` via \`add_story_decision\` (or \`record_execution_run\` \`decisions\`) and refresh with \`open_board\`. Create the story's named feature branch and execute each story strictly according to its resolved \`effectivePlanningStrategy\` (\`plan_verify_iterative\`, \`plan_verify_once\`, \`plan_only\`, or \`no_planning\`), \`effectiveDevelopmentStrategy\` (\`develop_build_verify_iterative\`, \`develop_build_verify_once\`, or \`develop_build_only\`), and \`effectiveAmbiguityStrategy\` (\`ask_user\` or \`best_judgment\`) per \`sprintforge-execute\`, followed by Release Agent commit/merge/push/tag/deploy and final story status update. Stop and report immediately if any story becomes \`blocked\`.`,
   ].join('\n\n');
 }
 

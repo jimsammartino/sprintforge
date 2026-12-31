@@ -73,19 +73,27 @@ export type DevelopmentStrategy =
 
 export type StoryDevelopmentStrategy = 'repo_default' | DevelopmentStrategy;
 
+export type AmbiguityStrategy = 'ask_user' | 'best_judgment';
+
+export type StoryAmbiguityStrategy = 'repo_default' | AmbiguityStrategy;
+
 export interface ResolvedStoryPipelineStrategies {
   storyPlanningStrategy: StoryPlanningStrategy;
   storyDevelopmentStrategy: StoryDevelopmentStrategy;
+  storyAmbiguityStrategy: StoryAmbiguityStrategy;
   repoPlanningStrategy: PlanningStrategy;
   repoDevelopmentStrategy: DevelopmentStrategy;
+  repoAmbiguityStrategy: AmbiguityStrategy;
   effectivePlanningStrategy: PlanningStrategy;
   effectiveDevelopmentStrategy: DevelopmentStrategy;
+  effectiveAmbiguityStrategy: AmbiguityStrategy;
   runPlanner: boolean;
   runPlanVerifier: boolean;
   iteratePlanVerification: boolean;
   runCodeVerifier: boolean;
   iterateCodeVerification: boolean;
   iterateBuildFixes: boolean;
+  askUserOnAmbiguity: boolean;
 }
 
 export type ExecutionMode = 'current_chat' | 'background_chat';
@@ -116,6 +124,29 @@ export interface AcceptanceCriterion {
   text: string;
   met: boolean;
   evidence?: string;
+}
+
+export type StoryDecisionSource = 'joint' | 'unilateral';
+
+export interface StoryDecision {
+  id: string;
+  question: string;
+  decision: string;
+  source: StoryDecisionSource;
+  actor?: string;
+  stage?: string;
+  rationale?: string;
+  decidedAt: string;
+}
+
+export interface StoryDecisionInput {
+  question: string;
+  decision: string;
+  source: StoryDecisionSource;
+  actor?: string;
+  stage?: string;
+  rationale?: string;
+  decidedAt?: string;
 }
 
 export interface Epic {
@@ -164,6 +195,7 @@ export interface Story {
   thinkingLevel: StoryThinkingLevel;
   planningStrategy: StoryPlanningStrategy;
   developmentStrategy: StoryDevelopmentStrategy;
+  ambiguityStrategy: StoryAmbiguityStrategy;
   points?: number;
   queueOrder?: number;
   labels: string[];
@@ -171,6 +203,7 @@ export interface Story {
   acceptanceCriteria: AcceptanceCriterion[];
   validationCommands: string[];
   artifacts: StoryArtifact[];
+  decisionsMade: StoryDecision[];
   planFilePath?: string;
   gitBranch?: string;
   worktreePath?: string;
@@ -242,6 +275,7 @@ export interface ProjectConfig {
   thinkingLevel: RepoThinkingLevel;
   planningStrategy: PlanningStrategy;
   developmentStrategy: DevelopmentStrategy;
+  ambiguityStrategy: AmbiguityStrategy;
   buildCommand: string;
   testCommand: string;
   deployCommand: string;
@@ -290,6 +324,7 @@ export interface WorkspaceEntry {
   thinkingLevel?: RepoThinkingLevel;
   planningStrategy?: PlanningStrategy;
   developmentStrategy?: DevelopmentStrategy;
+  ambiguityStrategy?: AmbiguityStrategy;
 }
 
 export interface WorkspaceRegistry {

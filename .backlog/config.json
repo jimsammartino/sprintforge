@@ -3,8 +3,8 @@
   "projectName": "SprintForge",
   "gitStrategy": "feature_branch",
   "defaultBaseBranch": "main",
-  "model": "conversation_default",
-  "thinkingLevel": "conversation_default",
+  "model": "Gemini Neon",
+  "thinkingLevel": "high",
   "planningStrategy": "plan_verify_iterative",
   "developmentStrategy": "develop_build_verify_iterative",
   "buildCommand": "npm run build",
@@ -17,7 +17,7 @@
   "nextIds": {
     "epic": 2,
     "sprint": 2,
-    "story": 5,
-    "run": 33
+    "story": 6,
+    "run": 40
   }
 }
