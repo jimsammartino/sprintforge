@@ -1,0 +1,16 @@
+{
+  "id": "RUN-021",
+  "storyId": "STORY-003",
+  "kind": "implement",
+  "status": "passed",
+  "actor": "story-developer",
+  "iteration": 1,
+  "conversationId": "b4858685-554d-46f3-bc68-0d7c86b2067c",
+  "gitBranch": "story/story-003-auto-generate-dependency-ordered-user-stor",
+  "diffSummary": "Working tree:\nM .backlog/config.json\n M plugin/rules/AGENTS.md\n M plugin/skills/sprintforge-plan/SKILL.md\n M src/server.ts\n M src/store.ts\n M src/types.ts\n M tests/sprintforge.test.mjs\n M ui/src/App.tsx\n M ui/src/components/Modals.tsx\n M ui/src/components/StoryDrawer.tsx\n M ui/src/prompts.ts\n M ui/src/styles.css\n?? .backlog/plans/STORY-003-plan.md\n?? .backlog/runs/RUN-015.json\n?? .backlog/runs/RUN-016.json\n?? .backlog/runs/RUN-017.json\n?? .backlog/runs/RUN-018.json\n?? .backlog/runs/RUN-019.json\n?? .backlog/runs/RUN-020.json\n?? .backlog/stories/STORY-003.md\n?? .backlog/stories/STORY-004.md\n?? plugin/agents/epic-story-generator.md\n?? ui/src/artifacts.ts\n\nUnstaged diff:\n.backlog/config.json                    |   4 +-\n plugin/rules/AGENTS.md                  |  17 +-\n plugin/skills/sprintforge-plan/SKILL.md |  86 ++++++-\n src/server.ts                           | 102 ++++++++-\n src/store.ts                            | 394 ++++++++++++++++++++------------\n src/types.ts                            |   3 +\n tests/sprintforge.test.mjs              | 343 +++++++++++++++++++++++++++\n ui/src/App.tsx                          | 243 ++++++++++++++++++--\n ui/src/components/Modals.tsx            | 349 +++++++++++++++++++++++++++-\n ui/src/components/StoryDrawer.tsx       |  25 +-\n ui/src/prompts.ts                       |  89 +++++++-\n ui/src/styles.css                       |  30 +++\n 12 files changed, 1468 insertions(+), 217 deletions(-)",
+  "summary": "Implemented STORY-003 across ui/src/artifacts.ts, plugin/agents/epic-story-generator.md, src/types.ts, src/store.ts, src/server.ts, ui/src/prompts.ts, ui/src/components/StoryDrawer.tsx, ui/src/components/Modals.tsx, ui/src/App.tsx, ui/src/styles.css, plugin/skills/sprintforge-plan/SKILL.md, plugin/rules/AGENTS.md, and tests/sprintforge.test.mjs. Local tsc, build, and 5/5 tests passed.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T04:13:13.320Z",
+  "finishedAt": "2026-12-31T04:13:13.320Z"
+}

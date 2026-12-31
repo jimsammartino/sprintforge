@@ -15,14 +15,18 @@ import {
   CreateEpicModal,
   CreateSprintModal,
   CreateStoryModal,
+  EditEpicModal,
+  GenerateEpicStoriesModal,
   ManageReposModal,
   SettingsModal,
   WorkspaceModal,
 } from './components/Modals';
 import { StoryDrawer } from './components/StoryDrawer';
+import { formatArtifactKindLabel, readFileAsBase64, resolveArtifactPath } from './artifacts';
 import {
   buildExecuteStoryPrompt,
   buildGenerateArtifactPrompt,
+  buildGenerateEpicStoriesPrompt,
   buildPlanEpicPrompt,
   buildPlanSprintPrompt,
   buildRefineStoryPrompt,
@@ -30,19 +34,6 @@ import {
   buildValidateStoryPrompt,
   type GeneratableArtifactType,
 } from './prompts';
-
-function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = result.indexOf(',');
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error ?? new Error(`Failed to read file: ${file.name}`));
-    reader.readAsDataURL(file);
-  });
-}
 
 type ViewTab = 'board' | 'epics' | 'queue' | 'runs';
 
@@ -135,16 +126,22 @@ export const AppView: React.FC = () => {
   const [filterSprintId, setFilterSprintId] = useState<string>('');
   const [filterEpicId, setFilterEpicId] = useState<string>('');
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
+  const [editingEpicId, setEditingEpicId] = useState<string | null>(null);
+  const [generateStoriesEpicId, setGenerateStoriesEpicId] = useState<string | null>(null);
   const [expandedRun, setExpandedRun] = useState<ExecutionRun | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [modal, setModal] = useState<null | 'workspace' | 'repos' | 'repos_add' | 'settings' | 'epic' | 'sprint' | 'story'>(null);
   const lastWorkspaceRef = useRef<string | undefined>(undefined);
+  const epicFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingArtifactEpicIdRef = useRef<string | null>(null);
 
   const resetRepoScopedUi = useCallback(() => {
     setFilterSprintId('');
     setFilterEpicId('');
     setSelectedStoryId(null);
+    setEditingEpicId(null);
+    setGenerateStoriesEpicId(null);
     setExpandedRun(null);
   }, []);
 
@@ -179,6 +176,8 @@ export const AppView: React.FC = () => {
             setFilterSprintId(sc.selectedSprintId ?? '');
             setFilterEpicId(sc.selectedEpicId ?? '');
             setSelectedStoryId(sc.selectedStoryId ?? null);
+            setEditingEpicId(null);
+            setGenerateStoriesEpicId(null);
             setExpandedRun(null);
           } else {
             if (sc.selectedStoryId) setSelectedStoryId(sc.selectedStoryId);
@@ -429,6 +428,47 @@ export const AppView: React.FC = () => {
     [board, callTool]
   );
 
+  const handleAddEpicArtifactFiles = useCallback(
+    async (epicId: string, files: File[]) => {
+      if (!board) return;
+      let added = 0;
+      for (const file of files) {
+        try {
+          const contentBase64 = await readFileAsBase64(file);
+          const res = await callTool('add_epic_artifact', {
+            workspacePath: board.workspacePath,
+            epicId,
+            name: file.name,
+            fileName: file.name,
+            contentBase64,
+          });
+          if (res) added += 1;
+        } catch (err) {
+          showToast(`Attach failed (${file.name}): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (added > 0) {
+        showToast(`Attached ${added} artifact${added === 1 ? '' : 's'} to ${epicId}.`);
+      }
+    },
+    [board, callTool, showToast]
+  );
+
+  const handleRemoveEpicArtifact = useCallback(
+    async (epicId: string, artifactId: string) => {
+      if (!board) return;
+      const res = await callTool('remove_epic_artifact', {
+        workspacePath: board.workspacePath,
+        epicId,
+        artifactId,
+      });
+      if (res) {
+        showToast(`Removed artifact ${artifactId} from ${epicId}.`);
+      }
+    },
+    [board, callTool, showToast]
+  );
+
   const filteredStories = useMemo(() => {
     if (!board) return [];
     return board.stories.filter((s) => {
@@ -441,6 +481,16 @@ export const AppView: React.FC = () => {
   const selectedStory = useMemo(
     () => (board && selectedStoryId ? board.stories.find((s) => s.id === selectedStoryId) ?? null : null),
     [board, selectedStoryId]
+  );
+
+  const editingEpic = useMemo(
+    () => (board && editingEpicId ? board.epics.find((e) => e.id === editingEpicId) ?? null : null),
+    [board, editingEpicId]
+  );
+
+  const generateStoriesEpic = useMemo(
+    () => (board && generateStoriesEpicId ? board.epics.find((e) => e.id === generateStoriesEpicId) ?? null : null),
+    [board, generateStoriesEpicId]
   );
 
   if (error) {
@@ -782,6 +832,20 @@ export const AppView: React.FC = () => {
             {/* VIEW 2: EPICS & SPRINTS */}
             {view === 'epics' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <input
+                  ref={epicFileInputRef}
+                  type="file"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    const targetEpicId = pendingArtifactEpicIdRef.current;
+                    pendingArtifactEpicIdRef.current = null;
+                    e.target.value = '';
+                    if (!targetEpicId || files.length === 0) return;
+                    void handleAddEpicArtifactFiles(targetEpicId, files);
+                  }}
+                />
                 <section>
                   <div className="sf-section-head">
                     <h3>Epics ({board.epics.length})</h3>
@@ -790,13 +854,14 @@ export const AppView: React.FC = () => {
                     </button>
                   </div>
                   {board.epics.length === 0 ? (
-                    <div className="sf-empty">No epics yet. Create an Epic and click "Plan with AI" to generate stories.</div>
+                    <div className="sf-empty">No epics yet. Create an Epic and click "Generate Stories" or "Plan Stories with AI" to generate stories.</div>
                   ) : (
                     <div className="sf-list">
                       {board.epics.map((epic: Epic) => {
                         const childStories = board.stories.filter((s) => s.epicId === epic.id);
                         const doneCount = childStories.filter((s) => s.status === 'done').length;
                         const pct = childStories.length > 0 ? Math.round((doneCount / childStories.length) * 100) : 0;
+                        const epicArtifacts = epic.artifacts ?? [];
                         return (
                           <div key={epic.id} className="sf-panel">
                             <div className="sf-card-top">
@@ -808,14 +873,30 @@ export const AppView: React.FC = () => {
                               </div>
                               <div className="sf-row">
                                 {canMessage && (
-                                  <button
-                                    className="sf-btn primary sm"
-                                    disabled={busy}
-                                    onClick={() => void dispatchMessage(buildPlanEpicPrompt(board, epic), 'current')}
-                                  >
-                                    ✨ Plan Stories with AI
-                                  </button>
+                                  <>
+                                    <button
+                                      className="sf-btn primary sm"
+                                      disabled={busy}
+                                      onClick={() => setGenerateStoriesEpicId(epic.id)}
+                                    >
+                                      ⚡ Generate Stories
+                                    </button>
+                                    <button
+                                      className="sf-btn sm"
+                                      disabled={busy}
+                                      onClick={() => void dispatchMessage(buildPlanEpicPrompt(board, epic), 'current')}
+                                    >
+                                      ✨ Plan Stories with AI
+                                    </button>
+                                  </>
                                 )}
+                                <button
+                                  className="sf-btn sm"
+                                  disabled={busy}
+                                  onClick={() => setEditingEpicId(epic.id)}
+                                >
+                                  Edit
+                                </button>
                                 <button
                                   className="sf-btn sm"
                                   onClick={() => {
@@ -833,9 +914,16 @@ export const AppView: React.FC = () => {
                                 <button
                                   className="sf-btn danger sm"
                                   disabled={busy}
-                                  onClick={() =>
-                                    void callTool('delete_epic', { workspacePath: board.workspacePath, id: epic.id })
-                                  }
+                                  onClick={async () => {
+                                    const res = await callTool('delete_epic', {
+                                      workspacePath: board.workspacePath,
+                                      id: epic.id,
+                                    });
+                                    if (res) {
+                                      if (editingEpicId === epic.id) setEditingEpicId(null);
+                                      if (generateStoriesEpicId === epic.id) setGenerateStoriesEpicId(null);
+                                    }
+                                  }}
                                 >
                                   ✕
                                 </button>
@@ -846,11 +934,82 @@ export const AppView: React.FC = () => {
                                 {epic.description}
                               </p>
                             )}
+                            {epic.goals.length > 0 && (
+                              <ul className="sf-epic-goals">
+                                {epic.goals.map((goal, idx) => (
+                                  <li key={idx}>{goal}</li>
+                                ))}
+                              </ul>
+                            )}
                             <div className="sf-muted" style={{ fontSize: 11 }}>
                               Progress: {doneCount}/{childStories.length} stories done ({pct}%)
                             </div>
                             <div className="sf-progress">
                               <div className="sf-progress-fill" style={{ width: `${pct}%` }} />
+                            </div>
+                            <div className="sf-epic-artifacts">
+                              <div className="sf-epic-artifacts-head">
+                                <span className="sf-label">Artifacts ({epicArtifacts.length})</span>
+                                <button
+                                  type="button"
+                                  className="sf-btn sm"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    pendingArtifactEpicIdRef.current = epic.id;
+                                    epicFileInputRef.current?.click();
+                                  }}
+                                >
+                                  + Attach File
+                                </button>
+                              </div>
+                              {epicArtifacts.length === 0 ? (
+                                <div className="sf-muted" style={{ fontSize: 11.5 }}>
+                                  No reference artifacts attached yet. Attach specs, wireframes, diagrams, or notes.
+                                </div>
+                              ) : (
+                                epicArtifacts.map((art) => {
+                                  const kindLabel = formatArtifactKindLabel(art.kind);
+                                  return (
+                                    <div key={art.id} className="sf-artifact-row">
+                                      <div style={{ flex: 1, minWidth: 0 }}>
+                                        <div className="sf-row" style={{ gap: 6 }}>
+                                          <button
+                                            type="button"
+                                            className="sf-link"
+                                            title={art.filePath}
+                                            onClick={() =>
+                                              void handleOpenFile(resolveArtifactPath(board.workspacePath, art.filePath))
+                                            }
+                                          >
+                                            📎 {art.name}
+                                          </button>
+                                          {kindLabel && <span className="sf-pill">{kindLabel}</span>}
+                                          {art.generated && <span className="sf-pill info">AI</span>}
+                                        </div>
+                                        <div
+                                          className="sf-muted"
+                                          style={{
+                                            fontSize: 11,
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          {art.filePath}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="sf-btn danger sm"
+                                        disabled={busy}
+                                        onClick={() => void handleRemoveEpicArtifact(epic.id, art.id)}
+                                      >
+                                        Remove
+                                      </button>
+                                    </div>
+                                  );
+                                })
+                              )}
                             </div>
                           </div>
                         );
@@ -1422,6 +1581,42 @@ export const AppView: React.FC = () => {
               setModal(null);
               showToast(`Created story "${args.title}".`);
             }
+          }}
+        />
+      )}
+
+      {editingEpic && (
+        <EditEpicModal
+          key={`${board.workspacePath ?? ''}:${editingEpic.id}`}
+          epic={editingEpic}
+          workspacePath={board.workspacePath}
+          busy={busy}
+          onClose={() => setEditingEpicId(null)}
+          onSave={async (patch) => {
+            const res = await callTool('update_epic', { workspacePath: board.workspacePath, ...patch });
+            if (res) {
+              setEditingEpicId(null);
+              showToast(`Saved ${patch.id}.`);
+            }
+          }}
+          onOpenFile={handleOpenFile}
+          onAddArtifactFiles={handleAddEpicArtifactFiles}
+          onRemoveArtifact={handleRemoveEpicArtifact}
+        />
+      )}
+
+      {generateStoriesEpic && (
+        <GenerateEpicStoriesModal
+          key={`${board.workspacePath ?? ''}:${generateStoriesEpic.id}`}
+          epic={generateStoriesEpic}
+          sprints={board.sprints}
+          repoConfig={board.config}
+          busy={busy}
+          onClose={() => setGenerateStoriesEpicId(null)}
+          onGenerate={async (options) => {
+            const prompt = buildGenerateEpicStoriesPrompt(board, generateStoriesEpic, options);
+            await dispatchMessage(prompt, options.dispatchTarget === 'background_chat' ? 'new' : 'current');
+            setGenerateStoriesEpicId(null);
           }}
         />
       )}

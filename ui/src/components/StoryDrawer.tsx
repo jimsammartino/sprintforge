@@ -25,6 +25,7 @@ import type {
   StoryStatus,
   StoryThinkingLevel,
 } from '../../../src/types';
+import { formatArtifactKindLabel, resolveArtifactPath } from '../artifacts';
 import type { GeneratableArtifactType } from '../prompts';
 
 export interface StoryDrawerProps {
@@ -53,30 +54,6 @@ const GENERATE_ARTIFACT_OPTIONS: Array<{ value: GeneratableArtifactType; label: 
   { value: 'process_diagram', label: 'Process Diagram' },
   { value: 'ui_wireframe', label: 'UI Wireframe' },
 ];
-
-function resolveArtifactPath(workspacePath: string | undefined, filePath: string): string {
-  if (/^([a-zA-Z]:[\\/]|\/)/.test(filePath)) return filePath;
-  if (!workspacePath) return filePath;
-  const base = workspacePath.replace(/[\\/]+$/, '');
-  const sep = base.includes('\\') ? '\\' : '/';
-  const cleanRel = filePath.replace(/^[\\/]+/, '').replace(/[\\/]/g, sep);
-  return `${base}${sep}${cleanRel}`;
-}
-
-function formatArtifactKindLabel(kind?: string): string | null {
-  if (!kind) return null;
-  const labels: Record<string, string> = {
-    process_diagram: 'Process Diagram',
-    ui_wireframe: 'UI Wireframe',
-    specification: 'Specification',
-    flowchart: 'Flowchart',
-    diagram: 'Diagram',
-    sample_data: 'Sample Data',
-    email: 'Email',
-    other: 'Attachment',
-  };
-  return labels[kind] ?? kind;
-}
 
 const STATUSES: StoryStatus[] = [
   'draft',

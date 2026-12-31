@@ -3,13 +3,26 @@
 When working on any Epic, Sprint, or User Story tracked by SprintForge:
 
 - Keep `.backlog/` synchronized through the SprintForge MCP tools (`create_*`,
-  `update_*`, `add_story_artifact`, `remove_story_artifact`, `save_story_plan`,
+  `update_*`, `add_epic_artifact`, `remove_epic_artifact`,
+  `add_story_artifact`, `remove_story_artifact`, `save_story_plan`,
   `queue_story`, `prepare_story_git`, `run_validation_checks`,
   `record_execution_run`, `release_story_git`, `get_daily_progress_report`)
   rather than leaving story status, artifacts, or `pipelineStage` stale.
 - Always pass any artifacts attached to a User Story (`story.artifacts`) to the
   Planner, Developer, and Verifier subagents so they review them alongside the
-  story description and acceptance criteria.
+  story description and acceptance criteria, and always pass any artifacts
+  attached to an Epic (`epic.artifacts`) whenever planning or auto-generating
+  User Stories for that Epic.
+- When asked to auto-generate User Stories for an Epic (e.g., via "Generate
+  Stories"), honor the Repo's `config.model` and `config.thinkingLevel`
+  settings (honoring `"conversation_default"` and applying the `Gemini Carbon`
+  `(XHigh)` → `(High)` fallback), launch `epic-story-generator` via
+  `invoke_subagent` with the Epic's description, goals, all attached
+  `epic.artifacts`, repository docs/codebase context, and existing `.backlog/`
+  stories (to prevent duplicates), create every returned story sequentially in
+  strict dependency/execution order via `create_story` assigned to `epicId`
+  (with optional `sprintId` and chosen `status`), call `open_board`, and
+  **never queue or auto-execute** generated stories.
 - When asked to generate a User Story artifact (Process Diagram or UI
   Wireframe), launch `story-artifact-generator` via `invoke_subagent`, attach
   the resulting file via `add_story_artifact` (`generated: true`), and call

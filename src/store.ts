@@ -91,6 +91,36 @@ function sanitizeFilename(name: string): string {
   return base || 'artifact.txt';
 }
 
+function parseArtifacts(raw: unknown, fallbackTimestamp: string): StoryArtifact[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((a) => a && typeof a === 'object')
+    .map((a, idx) => {
+      const obj = a as Record<string, unknown>;
+      const fp = String(obj.filePath ?? '');
+      return {
+        id: String(obj.id ?? `ART-${idx + 1}`),
+        name: String(obj.name ?? (fp ? path.basename(fp) : `Artifact ${idx + 1}`)),
+        filePath: fp,
+        kind: obj.kind ? (String(obj.kind) as ArtifactKind) : undefined,
+        generated: obj.generated !== undefined ? Boolean(obj.generated) : undefined,
+        addedAt: String(obj.addedAt ?? fallbackTimestamp),
+      };
+    })
+    .filter((a) => Boolean(a.filePath));
+}
+
+type ArtifactAttachInput = {
+  name?: string;
+  fileName?: string;
+  sourcePath?: string;
+  contentText?: string;
+  contentBase64?: string;
+  kind?: ArtifactKind;
+  generated?: boolean;
+  copyToBacklog?: boolean;
+};
+
 function formatDateInTimeZone(date: Date, timeZone?: string): string {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     ...(timeZone ? { timeZone } : {}),
@@ -448,9 +478,143 @@ export class BacklogStore {
     return path.join(this.backlogRoot(workspacePath), 'plans');
   }
 
-  private artifactsDir(workspacePath: string, storyId?: string): string {
+  private artifactsDir(workspacePath: string, entityId?: string): string {
     const base = path.join(this.backlogRoot(workspacePath), 'artifacts');
-    return storyId ? path.join(base, storyId) : base;
+    return entityId ? path.join(base, entityId) : base;
+  }
+
+  private attachArtifactToEntity(
+    resolvedWs: string,
+    entityId: string,
+    existingArtifacts: StoryArtifact[],
+    input: ArtifactAttachInput
+  ): { artifact: StoryArtifact; resolvedPath: string; artifacts: StoryArtifact[] } {
+    const entityArtDir = this.artifactsDir(resolvedWs, entityId);
+
+    const uniqueDestPath = (desiredName: string): string => {
+      fs.mkdirSync(entityArtDir, { recursive: true });
+      const clean = sanitizeFilename(desiredName);
+      const ext = path.extname(clean);
+      const stem = ext ? clean.slice(0, -ext.length) : clean;
+      let candidate = path.join(entityArtDir, clean);
+      let suffix = 2;
+      while (fs.existsSync(candidate)) {
+        candidate = path.join(entityArtDir, `${stem}-${suffix}${ext}`);
+        suffix += 1;
+      }
+      return candidate;
+    };
+
+    let finalAbsPath: string;
+    let displayName = input.name?.trim();
+
+    if (input.contentBase64 !== undefined) {
+      const targetName = input.fileName || input.name || 'artifact.bin';
+      finalAbsPath = uniqueDestPath(targetName);
+      fs.writeFileSync(finalAbsPath, Buffer.from(input.contentBase64, 'base64'));
+      displayName = displayName || path.basename(targetName);
+    } else if (input.contentText !== undefined) {
+      const targetName = input.fileName || input.name || 'artifact.md';
+      finalAbsPath = uniqueDestPath(targetName);
+      fs.writeFileSync(finalAbsPath, input.contentText, 'utf8');
+      displayName = displayName || path.basename(targetName);
+    } else if (input.sourcePath && input.sourcePath.trim()) {
+      const srcAbs = path.isAbsolute(input.sourcePath.trim())
+        ? path.resolve(input.sourcePath.trim())
+        : path.resolve(resolvedWs, input.sourcePath.trim());
+      if (!fs.existsSync(srcAbs)) {
+        throw new Error(`Artifact source file not found: ${srcAbs}`);
+      }
+      const relToWs = path.relative(resolvedWs, srcAbs);
+      const isInsideWs = !relToWs.startsWith('..') && !path.isAbsolute(relToWs);
+      const shouldCopy = input.copyToBacklog ?? !isInsideWs;
+      if (shouldCopy) {
+        finalAbsPath = uniqueDestPath(input.fileName || path.basename(srcAbs));
+        fs.copyFileSync(srcAbs, finalAbsPath);
+      } else {
+        finalAbsPath = srcAbs;
+      }
+      displayName = displayName || path.basename(srcAbs);
+    } else {
+      throw new Error('Provide one of sourcePath, contentText, or contentBase64 when adding an artifact.');
+    }
+
+    const rel = path.relative(resolvedWs, finalAbsPath);
+    const storedFilePath =
+      !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : finalAbsPath;
+
+    // Avoid duplicate entry if exact same filePath is already attached
+    const existingMatch = existingArtifacts.find(
+      (a) => a.filePath.toLowerCase() === storedFilePath.toLowerCase()
+    );
+    if (existingMatch) {
+      const updatedArtifact: StoryArtifact = {
+        ...existingMatch,
+        name: displayName || existingMatch.name,
+        kind: input.kind ?? existingMatch.kind,
+        generated: input.generated ?? existingMatch.generated,
+        addedAt: nowIso(),
+      };
+      return {
+        artifact: updatedArtifact,
+        resolvedPath: finalAbsPath,
+        artifacts: existingArtifacts.map((a) => (a.id === existingMatch.id ? updatedArtifact : a)),
+      };
+    }
+
+    const maxNum = existingArtifacts.reduce((acc, a) => {
+      const m = a.id.match(/^ART-(\d+)$/);
+      return m ? Math.max(acc, Number.parseInt(m[1], 10)) : acc;
+    }, 0);
+
+    const artifact: StoryArtifact = {
+      id: `ART-${maxNum + 1}`,
+      name: displayName || path.basename(finalAbsPath),
+      filePath: storedFilePath,
+      kind: input.kind,
+      generated: input.generated,
+      addedAt: nowIso(),
+    };
+
+    return {
+      artifact,
+      resolvedPath: finalAbsPath,
+      artifacts: [...existingArtifacts, artifact],
+    };
+  }
+
+  private detachArtifactFromEntity(
+    resolvedWs: string,
+    entityId: string,
+    existingArtifacts: StoryArtifact[],
+    artifactId: string,
+    deleteFile: boolean
+  ): { removed: StoryArtifact; artifacts: StoryArtifact[]; cleanupManagedFile: () => void } {
+    const target = existingArtifacts.find((a) => a.id === artifactId);
+    if (!target) {
+      throw new Error(`Artifact not found on ${entityId}: ${artifactId}`);
+    }
+
+    const artifacts = existingArtifacts.filter((a) => a.id !== artifactId);
+
+    const cleanupManagedFile = (): void => {
+      if (!deleteFile) return;
+      const absPath = path.isAbsolute(target.filePath)
+        ? path.resolve(target.filePath)
+        : path.resolve(resolvedWs, target.filePath);
+      const entityArtDir = path.resolve(this.artifactsDir(resolvedWs, entityId));
+      const rel = path.relative(entityArtDir, absPath);
+      const isManagedFile = !rel.startsWith('..') && !path.isAbsolute(rel);
+      if (isManagedFile && fs.existsSync(absPath)) {
+        try {
+          fs.unlinkSync(absPath);
+        } catch {
+          // ignore file unlink failure
+        }
+      }
+    };
+
+    return { removed: target, artifacts, cleanupManagedFile };
   }
 
   private runsDir(workspacePath: string): string {
@@ -666,6 +830,7 @@ export class BacklogStore {
     return files.map((file) => {
       const fullPath = path.join(dir, file);
       const { data, body } = parseMarkdownFrontmatter<Record<string, unknown>>(fs.readFileSync(fullPath, 'utf8'));
+      const updatedAt = String(data.updatedAt ?? nowIso());
       return {
         id: String(data.id ?? path.basename(file, '.md')),
         title: String(data.title ?? 'Untitled Epic'),
@@ -673,16 +838,30 @@ export class BacklogStore {
         priority: (data.priority as Priority) ?? 'medium',
         description: body,
         goals: Array.isArray(data.goals) ? data.goals.map(String) : [],
+        artifacts: parseArtifacts(data.artifacts, updatedAt),
         createdAt: String(data.createdAt ?? nowIso()),
-        updatedAt: String(data.updatedAt ?? nowIso()),
+        updatedAt,
         filePath: fullPath,
       };
     });
   }
 
+  getEpic(workspacePath: string, id: string): Epic {
+    const found = this.listEpics(workspacePath).find((e) => e.id === id);
+    if (!found) throw new Error(`Epic not found: ${id}`);
+    return found;
+  }
+
   createEpic(
     workspacePath: string,
-    input: { title: string; description?: string; status?: EpicStatus; priority?: Priority; goals?: string[] }
+    input: {
+      title: string;
+      description?: string;
+      status?: EpicStatus;
+      priority?: Priority;
+      goals?: string[];
+      artifacts?: StoryArtifact[];
+    }
   ): Epic {
     const cfg = this.readConfig(workspacePath);
     const id = padId('EPIC', cfg.nextIds.epic++);
@@ -696,6 +875,7 @@ export class BacklogStore {
       priority: input.priority ?? 'medium',
       description: input.description?.trim() ?? '',
       goals: input.goals ?? [],
+      artifacts: input.artifacts ?? [],
       createdAt: ts,
       updatedAt: ts,
     };
@@ -705,10 +885,9 @@ export class BacklogStore {
   updateEpic(
     workspacePath: string,
     id: string,
-    patch: Partial<Pick<Epic, 'title' | 'description' | 'status' | 'priority' | 'goals'>>
+    patch: Partial<Pick<Epic, 'title' | 'description' | 'status' | 'priority' | 'goals' | 'artifacts'>>
   ): Epic {
-    const existing = this.listEpics(workspacePath).find((e) => e.id === id);
-    if (!existing) throw new Error(`Epic not found: ${id}`);
+    const existing = this.getEpic(workspacePath, id);
     const updated: Epic = {
       ...existing,
       title: patch.title !== undefined ? patch.title.trim() : existing.title,
@@ -716,6 +895,7 @@ export class BacklogStore {
       status: patch.status ?? existing.status,
       priority: patch.priority ?? existing.priority,
       goals: patch.goals ?? existing.goals,
+      artifacts: patch.artifacts ?? existing.artifacts,
       updatedAt: nowIso(),
     };
     return this.saveEpic(workspacePath, updated);
@@ -724,11 +904,50 @@ export class BacklogStore {
   deleteEpic(workspacePath: string, id: string): void {
     const filePath = path.join(this.epicsDir(workspacePath), `${id}.md`);
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    const artDir = this.artifactsDir(workspacePath, id);
+    if (fs.existsSync(artDir)) fs.rmSync(artDir, { recursive: true, force: true });
     for (const story of this.listStories(workspacePath)) {
       if (story.epicId === id) {
         this.saveStory(workspacePath, { ...story, epicId: undefined, updatedAt: nowIso() });
       }
     }
+  }
+
+  addEpicArtifact(
+    workspacePath: string,
+    epicId: string,
+    input: ArtifactAttachInput
+  ): { artifact: StoryArtifact; resolvedPath: string; epic: Epic } {
+    const resolvedWs = normalizePath(workspacePath);
+    const epic = this.getEpic(resolvedWs, epicId);
+    const { artifact, resolvedPath, artifacts } = this.attachArtifactToEntity(
+      resolvedWs,
+      epic.id,
+      epic.artifacts,
+      input
+    );
+    const updatedEpic = this.updateEpic(resolvedWs, epic.id, { artifacts });
+    return { artifact, resolvedPath, epic: updatedEpic };
+  }
+
+  removeEpicArtifact(
+    workspacePath: string,
+    epicId: string,
+    artifactId: string,
+    deleteFile = true
+  ): { removed: StoryArtifact; epic: Epic } {
+    const resolvedWs = normalizePath(workspacePath);
+    const epic = this.getEpic(resolvedWs, epicId);
+    const { removed, artifacts, cleanupManagedFile } = this.detachArtifactFromEntity(
+      resolvedWs,
+      epic.id,
+      epic.artifacts,
+      artifactId,
+      deleteFile
+    );
+    const updatedEpic = this.updateEpic(resolvedWs, epic.id, { artifacts });
+    cleanupManagedFile();
+    return { removed, epic: updatedEpic };
   }
 
   private saveEpic(workspacePath: string, epic: Epic): Epic {
@@ -741,6 +960,7 @@ export class BacklogStore {
         status: epic.status,
         priority: epic.priority,
         goals: epic.goals,
+        artifacts: epic.artifacts.length > 0 ? epic.artifacts : undefined,
         createdAt: epic.createdAt,
         updatedAt: epic.updatedAt,
       },
@@ -883,22 +1103,7 @@ export class BacklogStore {
           evidence: obj.evidence ? String(obj.evidence) : undefined,
         };
       });
-      const artifactsRaw = Array.isArray(data.artifacts) ? data.artifacts : [];
-      const artifacts: StoryArtifact[] = artifactsRaw
-        .filter((a) => a && typeof a === 'object')
-        .map((a, idx) => {
-          const obj = a as Record<string, unknown>;
-          const fp = String(obj.filePath ?? '');
-          return {
-            id: String(obj.id ?? `ART-${idx + 1}`),
-            name: String(obj.name ?? (fp ? path.basename(fp) : `Artifact ${idx + 1}`)),
-            filePath: fp,
-            kind: obj.kind ? (String(obj.kind) as ArtifactKind) : undefined,
-            generated: obj.generated !== undefined ? Boolean(obj.generated) : undefined,
-            addedAt: String(obj.addedAt ?? data.updatedAt ?? nowIso()),
-          };
-        })
-        .filter((a) => Boolean(a.filePath));
+      const artifacts = parseArtifacts(data.artifacts, String(data.updatedAt ?? nowIso()));
       return {
         id: String(data.id ?? path.basename(file, '.md')),
         title: String(data.title ?? 'Untitled Story'),
@@ -1200,109 +1405,18 @@ export class BacklogStore {
   addStoryArtifact(
     workspacePath: string,
     storyId: string,
-    input: {
-      name?: string;
-      fileName?: string;
-      sourcePath?: string;
-      contentText?: string;
-      contentBase64?: string;
-      kind?: ArtifactKind;
-      generated?: boolean;
-      copyToBacklog?: boolean;
-    }
+    input: ArtifactAttachInput
   ): { artifact: StoryArtifact; resolvedPath: string; story: Story } {
     const resolvedWs = normalizePath(workspacePath);
     const story = this.getStory(resolvedWs, storyId);
-    const storyArtDir = this.artifactsDir(resolvedWs, story.id);
-
-    const uniqueDestPath = (desiredName: string): string => {
-      fs.mkdirSync(storyArtDir, { recursive: true });
-      const clean = sanitizeFilename(desiredName);
-      const ext = path.extname(clean);
-      const stem = ext ? clean.slice(0, -ext.length) : clean;
-      let candidate = path.join(storyArtDir, clean);
-      let suffix = 2;
-      while (fs.existsSync(candidate)) {
-        candidate = path.join(storyArtDir, `${stem}-${suffix}${ext}`);
-        suffix += 1;
-      }
-      return candidate;
-    };
-
-    let finalAbsPath: string;
-    let displayName = input.name?.trim();
-
-    if (input.contentBase64 !== undefined) {
-      const targetName = input.fileName || input.name || 'artifact.bin';
-      finalAbsPath = uniqueDestPath(targetName);
-      fs.writeFileSync(finalAbsPath, Buffer.from(input.contentBase64, 'base64'));
-      displayName = displayName || path.basename(targetName);
-    } else if (input.contentText !== undefined) {
-      const targetName = input.fileName || input.name || 'artifact.md';
-      finalAbsPath = uniqueDestPath(targetName);
-      fs.writeFileSync(finalAbsPath, input.contentText, 'utf8');
-      displayName = displayName || path.basename(targetName);
-    } else if (input.sourcePath && input.sourcePath.trim()) {
-      const srcAbs = path.isAbsolute(input.sourcePath.trim())
-        ? path.resolve(input.sourcePath.trim())
-        : path.resolve(resolvedWs, input.sourcePath.trim());
-      if (!fs.existsSync(srcAbs)) {
-        throw new Error(`Artifact source file not found: ${srcAbs}`);
-      }
-      const relToWs = path.relative(resolvedWs, srcAbs);
-      const isInsideWs = !relToWs.startsWith('..') && !path.isAbsolute(relToWs);
-      const shouldCopy = input.copyToBacklog ?? !isInsideWs;
-      if (shouldCopy) {
-        finalAbsPath = uniqueDestPath(input.fileName || path.basename(srcAbs));
-        fs.copyFileSync(srcAbs, finalAbsPath);
-      } else {
-        finalAbsPath = srcAbs;
-      }
-      displayName = displayName || path.basename(srcAbs);
-    } else {
-      throw new Error('Provide one of sourcePath, contentText, or contentBase64 when adding an artifact.');
-    }
-
-    const rel = path.relative(resolvedWs, finalAbsPath);
-    const storedFilePath =
-      !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : finalAbsPath;
-
-    // Avoid duplicate entry if exact same filePath is already attached
-    const existingMatch = story.artifacts.find(
-      (a) => a.filePath.toLowerCase() === storedFilePath.toLowerCase()
+    const { artifact, resolvedPath, artifacts } = this.attachArtifactToEntity(
+      resolvedWs,
+      story.id,
+      story.artifacts,
+      input
     );
-    if (existingMatch) {
-      const updatedArtifact: StoryArtifact = {
-        ...existingMatch,
-        name: displayName || existingMatch.name,
-        kind: input.kind ?? existingMatch.kind,
-        generated: input.generated ?? existingMatch.generated,
-        addedAt: nowIso(),
-      };
-      const updatedStory = this.updateStory(resolvedWs, story.id, {
-        artifacts: story.artifacts.map((a) => (a.id === existingMatch.id ? updatedArtifact : a)),
-      });
-      return { artifact: updatedArtifact, resolvedPath: finalAbsPath, story: updatedStory };
-    }
-
-    const maxNum = story.artifacts.reduce((acc, a) => {
-      const m = a.id.match(/^ART-(\d+)$/);
-      return m ? Math.max(acc, Number.parseInt(m[1], 10)) : acc;
-    }, 0);
-
-    const artifact: StoryArtifact = {
-      id: `ART-${maxNum + 1}`,
-      name: displayName || path.basename(finalAbsPath),
-      filePath: storedFilePath,
-      kind: input.kind,
-      generated: input.generated,
-      addedAt: nowIso(),
-    };
-
-    const updatedStory = this.updateStory(resolvedWs, story.id, {
-      artifacts: [...story.artifacts, artifact],
-    });
-    return { artifact, resolvedPath: finalAbsPath, story: updatedStory };
+    const updatedStory = this.updateStory(resolvedWs, story.id, { artifacts });
+    return { artifact, resolvedPath, story: updatedStory };
   }
 
   removeStoryArtifact(
@@ -1313,32 +1427,16 @@ export class BacklogStore {
   ): { removed: StoryArtifact; story: Story } {
     const resolvedWs = normalizePath(workspacePath);
     const story = this.getStory(resolvedWs, storyId);
-    const target = story.artifacts.find((a) => a.id === artifactId);
-    if (!target) {
-      throw new Error(`Artifact not found on ${storyId}: ${artifactId}`);
-    }
-
-    const updatedStory = this.updateStory(resolvedWs, story.id, {
-      artifacts: story.artifacts.filter((a) => a.id !== artifactId),
-    });
-
-    if (deleteFile) {
-      const absPath = path.isAbsolute(target.filePath)
-        ? path.resolve(target.filePath)
-        : path.resolve(resolvedWs, target.filePath);
-      const storyArtDir = path.resolve(this.artifactsDir(resolvedWs, story.id));
-      const rel = path.relative(storyArtDir, absPath);
-      const isManagedFile = !rel.startsWith('..') && !path.isAbsolute(rel);
-      if (isManagedFile && fs.existsSync(absPath)) {
-        try {
-          fs.unlinkSync(absPath);
-        } catch {
-          // ignore file unlink failure
-        }
-      }
-    }
-
-    return { removed: target, story: updatedStory };
+    const { removed, artifacts, cleanupManagedFile } = this.detachArtifactFromEntity(
+      resolvedWs,
+      story.id,
+      story.artifacts,
+      artifactId,
+      deleteFile
+    );
+    const updatedStory = this.updateStory(resolvedWs, story.id, { artifacts });
+    cleanupManagedFile();
+    return { removed, story: updatedStory };
   }
 
   private saveStory(workspacePath: string, story: Story): Story {

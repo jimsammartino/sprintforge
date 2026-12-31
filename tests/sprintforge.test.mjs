@@ -1201,3 +1201,346 @@ test('SprintForge Planning & Development Strategy settings (AC-1, AC-2, defaults
     fs.rmSync(remoteDir, { recursive: true, force: true });
   }
 });
+
+test('SprintForge Epic artifacts & auto-generate dependency-ordered User Stories (AC-1 through AC-6)', async () => {
+  assert.ok(fs.existsSync(serverBundle), 'Server bundle must exist');
+  assert.ok(fs.existsSync(uiBundle), 'UI single-file bundle must exist');
+
+  // 1. UI bundle assertions (AC-1, AC-2, AC-3, AC-4, AC-5)
+  const uiHtml = fs.readFileSync(uiBundle, 'utf8');
+  for (const snippet of [
+    'Edit Epic',
+    '+ Attach File',
+    'add_epic_artifact',
+    'remove_epic_artifact',
+    'Generate Stories',
+    'Initial Story Status',
+    'Target Sprint',
+    '(Backlog / None)',
+    'Dispatch Target',
+    'Current Chat',
+    'Background Chat',
+    'Run completeness & dependency-ordering self-audit before creating stories',
+    'epic-story-generator',
+    'strict dependency/execution order',
+    'Do NOT queue or auto-execute',
+    'Plan Stories with AI',
+  ]) {
+    assert.ok(uiHtml.includes(snippet), `UI bundle should contain "${snippet}"`);
+  }
+
+  // 2. Plugin agent, skill, and rule sync assertions (AC-3, AC-4, AC-5)
+  const generatorAgentMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'agents', 'epic-story-generator.md'),
+    'utf8'
+  );
+  for (const snippet of [
+    'name: epic-story-generator',
+    'subagent: true',
+    'mainAgent: false',
+    'attached Epic artifacts',
+    'repository',
+    '.backlog/',
+    'duplicate',
+    'dependency',
+    'Self-Audit: skipped (disabled)',
+    'Never queue or auto-execute',
+  ]) {
+    assert.ok(
+      generatorAgentMd.toLowerCase().includes(snippet.toLowerCase()),
+      `epic-story-generator.md should include "${snippet}"`
+    );
+  }
+
+  const planSkillMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'skills', 'sprintforge-plan', 'SKILL.md'),
+    'utf8'
+  );
+  for (const snippet of [
+    'add_epic_artifact',
+    'remove_epic_artifact',
+    'epic-story-generator',
+    'create_story',
+    'open_board',
+    'board.config.model',
+    'board.config.thinkingLevel',
+    'epic.artifacts',
+    'duplicate',
+    'Never queue or auto-execute',
+  ]) {
+    assert.ok(planSkillMd.includes(snippet), `sprintforge-plan/SKILL.md should include "${snippet}"`);
+  }
+
+  const rulesMd = fs.readFileSync(path.join(rootDir, 'plugin', 'rules', 'AGENTS.md'), 'utf8');
+  for (const snippet of [
+    'add_epic_artifact',
+    'remove_epic_artifact',
+    'epic.artifacts',
+    'epic-story-generator',
+    'never queue or auto-execute',
+  ]) {
+    assert.ok(
+      rulesMd.toLowerCase().includes(snippet.toLowerCase()),
+      `plugin/rules/AGENTS.md should include "${snippet}"`
+    );
+  }
+
+  // 3. MCP Server E2E tests for Epic artifacts & legacy backwards compatibility (AC-1)
+  const dataDir = makeTempDir('sf-epic-art-data-');
+  const { repoDir, remoteDir } = initTempGitRepoWithRemote();
+  const externalDir = makeTempDir('sf-epic-art-ext-');
+  const externalFile = path.join(externalDir, 'external-notes.txt');
+  fs.writeFileSync(externalFile, 'External epic architecture notes.\n', 'utf8');
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverBundle, '--data-dir', dataDir, '--html', uiBundle],
+  });
+  const client = new Client({ name: 'sprintforge-epic-artifacts-test', version: '0.2.0' });
+
+  try {
+    await client.connect(transport);
+
+    const toolsRes = await client.listTools();
+    const toolNames = new Set(toolsRes.tools.map((t) => t.name));
+    assert.ok(toolNames.has('add_epic_artifact'), 'add_epic_artifact tool must be registered');
+    assert.ok(toolNames.has('remove_epic_artifact'), 'remove_epic_artifact tool must be registered');
+
+    await client.callTool({
+      name: 'init_or_select_workspace',
+      arguments: { workspacePath: repoDir, projectName: 'EpicArtifactProj' },
+    });
+
+    const createEpicRes = await client.callTool({
+      name: 'create_epic',
+      arguments: {
+        title: 'Epic With Reference Artifacts',
+        description: 'Deliver Epic-level artifacts and story generation.',
+        priority: 'high',
+        goals: ['Attach specs to epics', 'Generate dependency-ordered stories'],
+      },
+    });
+    assert.ok(!createEpicRes.isError);
+    const epic1 = createEpicRes.structuredContent.epic;
+    assert.equal(epic1.id, 'EPIC-001');
+    assert.deepEqual(epic1.artifacts, []);
+
+    const epic1DiskInitial = fs.readFileSync(path.join(repoDir, '.backlog', 'epics', 'EPIC-001.md'), 'utf8');
+    assert.ok(!epic1DiskInitial.includes('artifacts:'), 'Clean Epic file should omit empty artifacts frontmatter');
+
+    // Attach base64 file (ART-1)
+    const addBase64Res = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: {
+        epicId: 'EPIC-001',
+        name: 'Epic Specification',
+        fileName: 'epic-spec.md',
+        contentBase64: Buffer.from('# Epic Spec\nDetailed requirements.\n', 'utf8').toString('base64'),
+        kind: 'specification',
+      },
+    });
+    assert.ok(!addBase64Res.isError);
+    const art1 = addBase64Res.structuredContent.artifact;
+    assert.equal(art1.id, 'ART-1');
+    assert.equal(art1.kind, 'specification');
+    assert.ok(art1.filePath.startsWith('.backlog/artifacts/EPIC-001/'));
+    assert.ok(fs.existsSync(addBase64Res.structuredContent.resolvedPath));
+
+    const epic1DiskAfterArt1 = fs.readFileSync(path.join(repoDir, '.backlog', 'epics', 'EPIC-001.md'), 'utf8');
+    assert.ok(epic1DiskAfterArt1.includes('artifacts:'), 'Epic frontmatter should persist artifacts');
+    assert.ok(epic1DiskAfterArt1.includes('ART-1'));
+
+    const boardAfterArt1 = (await client.callTool({ name: 'get_board_state', arguments: {} })).structuredContent.board;
+    assert.equal(boardAfterArt1.epics[0].artifacts.length, 1);
+    assert.equal(boardAfterArt1.epics[0].artifacts[0].id, 'ART-1');
+
+    // Attach UTF-8 text (ART-2)
+    const addTextRes = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: {
+        epicId: 'EPIC-001',
+        name: 'System Diagram',
+        fileName: 'architecture.mmd',
+        contentText: 'flowchart LR\n  A[Epic] --> B[Stories]\n',
+        kind: 'diagram',
+      },
+    });
+    assert.ok(!addTextRes.isError);
+    const art2 = addTextRes.structuredContent.artifact;
+    const art2AbsPath = addTextRes.structuredContent.resolvedPath;
+    assert.equal(art2.id, 'ART-2');
+    assert.ok(fs.existsSync(art2AbsPath));
+
+    // Preserve artifacts on update_epic when artifacts field is omitted
+    const updateEpicRes = await client.callTool({
+      name: 'update_epic',
+      arguments: {
+        id: 'EPIC-001',
+        title: 'Epic With Reference Artifacts (Updated)',
+        description: 'Updated description without touching artifacts.',
+      },
+    });
+    assert.ok(!updateEpicRes.isError);
+    assert.equal(updateEpicRes.structuredContent.epic.artifacts.length, 2);
+    assert.deepEqual(
+      updateEpicRes.structuredContent.epic.artifacts.map((a) => a.id),
+      ['ART-1', 'ART-2']
+    );
+    const epic1DiskAfterUpdate = fs.readFileSync(path.join(repoDir, '.backlog', 'epics', 'EPIC-001.md'), 'utf8');
+    assert.ok(epic1DiskAfterUpdate.includes('ART-1'));
+    assert.ok(epic1DiskAfterUpdate.includes('ART-2'));
+
+    // Attach existing repo file (default copyToBacklog: false) -> ART-3
+    const addRepoFileRes = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: {
+        epicId: 'EPIC-001',
+        sourcePath: 'README.md',
+        kind: 'other',
+      },
+    });
+    assert.ok(!addRepoFileRes.isError);
+    const art3 = addRepoFileRes.structuredContent.artifact;
+    assert.equal(art3.id, 'ART-3');
+    assert.equal(art3.filePath, 'README.md');
+    assert.ok(!fs.existsSync(path.join(repoDir, '.backlog', 'artifacts', 'EPIC-001', 'README.md')));
+
+    // Attach external file via sourcePath -> copied into .backlog/artifacts/EPIC-001/ as ART-4
+    const addExtFileRes = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: {
+        epicId: 'EPIC-001',
+        sourcePath: externalFile,
+        kind: 'specification',
+      },
+    });
+    assert.ok(!addExtFileRes.isError);
+    const art4 = addExtFileRes.structuredContent.artifact;
+    assert.equal(art4.id, 'ART-4');
+    assert.ok(art4.filePath.startsWith('.backlog/artifacts/EPIC-001/'));
+    assert.ok(fs.existsSync(addExtFileRes.structuredContent.resolvedPath));
+
+    // Re-attach same filePath (README.md) with updated name -> updates in place (no ART-5)
+    const reattachRes = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: {
+        epicId: 'EPIC-001',
+        sourcePath: 'README.md',
+        name: 'Repository README (Updated)',
+      },
+    });
+    assert.ok(!reattachRes.isError);
+    assert.equal(reattachRes.structuredContent.artifact.id, 'ART-3');
+    assert.equal(reattachRes.structuredContent.artifact.name, 'Repository README (Updated)');
+    assert.equal(reattachRes.structuredContent.epic.artifacts.length, 4);
+
+    // Remove managed ART-1 -> detached AND file deleted
+    const removeArt1Res = await client.callTool({
+      name: 'remove_epic_artifact',
+      arguments: { epicId: 'EPIC-001', artifactId: 'ART-1' },
+    });
+    assert.ok(!removeArt1Res.isError);
+    assert.equal(removeArt1Res.structuredContent.removed.id, 'ART-1');
+    assert.ok(!fs.existsSync(addBase64Res.structuredContent.resolvedPath));
+
+    // Remove repo-linked ART-3 -> detached AND README.md preserved in repo root
+    const removeArt3Res = await client.callTool({
+      name: 'remove_epic_artifact',
+      arguments: { epicId: 'EPIC-001', artifactId: 'ART-3' },
+    });
+    assert.ok(!removeArt3Res.isError);
+    assert.ok(fs.existsSync(path.join(repoDir, 'README.md')), 'Repo source file must never be deleted');
+
+    // Remove managed ART-2 with deleteFile: false -> detached AND file preserved on disk
+    const removeArt2Res = await client.callTool({
+      name: 'remove_epic_artifact',
+      arguments: { epicId: 'EPIC-001', artifactId: 'ART-2', deleteFile: false },
+    });
+    assert.ok(!removeArt2Res.isError);
+    assert.ok(fs.existsSync(art2AbsPath), 'Managed file should remain when deleteFile is false');
+
+    // Error checks
+    const errUnknownEpic = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: { epicId: 'EPIC-999', contentText: 'nope', fileName: 'nope.txt' },
+    });
+    assert.equal(errUnknownEpic.isError, true);
+
+    const errMissingPayload = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: { epicId: 'EPIC-001', name: 'Empty' },
+    });
+    assert.equal(errMissingPayload.isError, true);
+
+    const errUnknownArt = await client.callTool({
+      name: 'remove_epic_artifact',
+      arguments: { epicId: 'EPIC-001', artifactId: 'ART-999' },
+    });
+    assert.equal(errUnknownArt.isError, true);
+
+    // Legacy Backwards Compatibility: EPIC-099.md without artifacts frontmatter
+    const legacyEpicMd = [
+      '---',
+      'id: EPIC-099',
+      'title: Legacy Epic Without Artifacts',
+      'status: active',
+      'priority: medium',
+      'goals:',
+      '  - Legacy goal',
+      'createdAt: 2025-01-01T00:00:00.000Z',
+      'updatedAt: 2025-01-01T00:00:00.000Z',
+      '---',
+      '',
+      'Legacy epic description.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(repoDir, '.backlog', 'epics', 'EPIC-099.md'), legacyEpicMd, 'utf8');
+
+    const legacyBoard = (await client.callTool({ name: 'get_board_state', arguments: {} })).structuredContent.board;
+    const legacyEpic = legacyBoard.epics.find((e) => e.id === 'EPIC-099');
+    assert.ok(legacyEpic, 'Legacy EPIC-099 should load cleanly');
+    assert.deepEqual(legacyEpic.artifacts, []);
+
+    const legacyAttachRes = await client.callTool({
+      name: 'add_epic_artifact',
+      arguments: {
+        epicId: 'EPIC-099',
+        name: 'Legacy Attached Spec',
+        fileName: 'legacy-spec.md',
+        contentText: 'Spec for legacy epic.\n',
+        kind: 'specification',
+      },
+    });
+    assert.ok(!legacyAttachRes.isError);
+    assert.equal(legacyAttachRes.structuredContent.artifact.id, 'ART-1');
+
+    // Delete Epic cleanup: removes EPIC-001.md, .backlog/artifacts/EPIC-001/, and clears child story epicId
+    const childStoryRes = await client.callTool({
+      name: 'create_story',
+      arguments: {
+        title: 'Child Story Of EPIC-001',
+        epicId: 'EPIC-001',
+        status: 'draft',
+      },
+    });
+    assert.ok(!childStoryRes.isError);
+    const childStoryId = childStoryRes.structuredContent.story.id;
+
+    const deleteEpicRes = await client.callTool({
+      name: 'delete_epic',
+      arguments: { id: 'EPIC-001' },
+    });
+    assert.ok(!deleteEpicRes.isError);
+    assert.ok(!fs.existsSync(path.join(repoDir, '.backlog', 'epics', 'EPIC-001.md')));
+    assert.ok(!fs.existsSync(path.join(repoDir, '.backlog', 'artifacts', 'EPIC-001')));
+    const unlinkedStory = deleteEpicRes.structuredContent.board.stories.find((s) => s.id === childStoryId);
+    assert.ok(unlinkedStory);
+    assert.equal(unlinkedStory.epicId, undefined);
+  } finally {
+    await client.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+    fs.rmSync(externalDir, { recursive: true, force: true });
+  }
+});

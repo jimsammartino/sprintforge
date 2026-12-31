@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { formatArtifactKindLabel, resolveArtifactPath } from '../artifacts';
 import {
   REPO_MODEL_OPTIONS,
   REPO_THINKING_OPTIONS,
@@ -20,6 +21,8 @@ import {
 import type {
   DevelopmentStrategy,
   Epic,
+  EpicStatus,
+  ExecutionMode,
   GitStrategy,
   PlanningStrategy,
   Priority,
@@ -1425,6 +1428,350 @@ export const CreateStoryModal: React.FC<{
               }
             >
               Create Story
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const EditEpicModal: React.FC<{
+  epic: Epic;
+  workspacePath?: string;
+  busy?: boolean;
+  onClose: () => void;
+  onSave: (patch: {
+    id: string;
+    title: string;
+    status: EpicStatus;
+    priority: Priority;
+    description: string;
+    goals: string[];
+  }) => Promise<void>;
+  onOpenFile: (filePath: string) => Promise<void>;
+  onAddArtifactFiles: (epicId: string, files: File[]) => Promise<void>;
+  onRemoveArtifact: (epicId: string, artifactId: string) => Promise<void>;
+}> = ({
+  epic,
+  workspacePath,
+  busy = false,
+  onClose,
+  onSave,
+  onOpenFile,
+  onAddArtifactFiles,
+  onRemoveArtifact,
+}) => {
+  const [title, setTitle] = useState(epic.title);
+  const [status, setStatus] = useState<EpicStatus>(epic.status);
+  const [priority, setPriority] = useState<Priority>(epic.priority);
+  const [description, setDescription] = useState(epic.description);
+  const [goalsText, setGoalsText] = useState(epic.goals.join('\n'));
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const artifacts = epic.artifacts ?? [];
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
+    await onAddArtifactFiles(epic.id, files);
+  };
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal wide" onClick={(e) => e.stopPropagation()}>
+        <div className="sf-modal-head">
+          <strong>Edit Epic — {epic.id}</strong>
+          <button className="sf-btn ghost sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="sf-modal-body">
+          <div className="sf-field">
+            <label className="sf-label">Epic Title</label>
+            <input
+              className="sf-input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Epic title"
+            />
+          </div>
+          <div className="sf-grid-2">
+            <div className="sf-field">
+              <label className="sf-label">Status</label>
+              <select
+                className="sf-select"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as EpicStatus)}
+              >
+                <option value="planning">planning</option>
+                <option value="active">active</option>
+                <option value="completed">completed</option>
+                <option value="archived">archived</option>
+              </select>
+            </div>
+            <div className="sf-field">
+              <label className="sf-label">Priority</label>
+              <select
+                className="sf-select"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as Priority)}
+              >
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="critical">critical</option>
+              </select>
+            </div>
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Description</label>
+            <textarea
+              className="sf-textarea"
+              rows={4}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="High-level vision, user value, and constraints..."
+            />
+          </div>
+          <div className="sf-field">
+            <label className="sf-label">Goals (one per line)</label>
+            <textarea
+              className="sf-textarea"
+              rows={3}
+              value={goalsText}
+              onChange={(e) => setGoalsText(e.target.value)}
+              placeholder="Goal 1&#10;Goal 2"
+            />
+          </div>
+          <div className="sf-field">
+            <div className="sf-card-top" style={{ marginBottom: 4 }}>
+              <label className="sf-label" style={{ margin: 0 }}>
+                Artifacts ({artifacts.length})
+              </label>
+              <div className="sf-row">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handleFilesSelected(e)}
+                />
+                <button
+                  type="button"
+                  className="sf-btn sm"
+                  disabled={busy}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  + Attach File
+                </button>
+              </div>
+            </div>
+            {artifacts.length === 0 ? (
+              <div
+                className="sf-muted"
+                style={{
+                  fontSize: 11.5,
+                  padding: '6px 8px',
+                  border: '1px dashed var(--sf-border-2)',
+                  borderRadius: 6,
+                }}
+              >
+                No reference artifacts attached yet. Attach specs, wireframes, diagrams, or notes.
+              </div>
+            ) : (
+              artifacts.map((art) => {
+                const kindLabel = formatArtifactKindLabel(art.kind);
+                return (
+                  <div key={art.id} className="sf-artifact-row">
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="sf-row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="sf-link"
+                          title={art.filePath}
+                          onClick={() => void onOpenFile(resolveArtifactPath(workspacePath, art.filePath))}
+                        >
+                          📎 {art.name}
+                        </button>
+                        {kindLabel && <span className="sf-pill">{kindLabel}</span>}
+                        {art.generated && <span className="sf-pill info">AI</span>}
+                      </div>
+                      <div
+                        className="sf-muted"
+                        style={{
+                          fontSize: 11,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {art.filePath}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="sf-btn danger sm"
+                      disabled={busy}
+                      onClick={() => void onRemoveArtifact(epic.id, art.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+        <div className="sf-modal-foot">
+          <div />
+          <div className="sf-row">
+            <button className="sf-btn sm" disabled={busy} onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="sf-btn primary sm"
+              disabled={busy || !title.trim()}
+              onClick={() =>
+                void onSave({
+                  id: epic.id,
+                  title: title.trim(),
+                  status,
+                  priority,
+                  description: description.trim(),
+                  goals: goalsText
+                    .split(/\r?\n/)
+                    .map((g) => g.trim())
+                    .filter(Boolean),
+                })
+              }
+            >
+              Save Changes
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const GenerateEpicStoriesModal: React.FC<{
+  epic: Epic;
+  sprints: Sprint[];
+  repoConfig?: ProjectConfig;
+  busy?: boolean;
+  onClose: () => void;
+  onGenerate: (options: {
+    initialStatus: 'draft' | 'ready';
+    sprintId?: string;
+    dispatchTarget: ExecutionMode;
+    runSelfAudit: boolean;
+  }) => Promise<void>;
+}> = ({ epic, sprints, repoConfig, busy = false, onClose, onGenerate }) => {
+  const [initialStatus, setInitialStatus] = useState<'draft' | 'ready'>('draft');
+  const [sprintId, setSprintId] = useState('');
+  const [dispatchTarget, setDispatchTarget] = useState<ExecutionMode>('current_chat');
+  const [runSelfAudit, setRunSelfAudit] = useState(true);
+  const artifacts = epic.artifacts ?? [];
+
+  return (
+    <div className="sf-backdrop center" onClick={onClose}>
+      <div className="sf-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="sf-modal-head">
+          <strong>Generate Stories — {epic.id}</strong>
+          <button className="sf-btn ghost sm" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        <div className="sf-modal-body">
+          <div className="sf-epic-summary-box">
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>{epic.title}</div>
+            <div className="sf-muted" style={{ fontSize: 11.5 }}>
+              Goals: {epic.goals.length} • Attached Artifacts: {artifacts.length}
+            </div>
+            {artifacts.length > 0 && (
+              <div className="sf-muted" style={{ fontSize: 11, marginTop: 4 }}>
+                {artifacts.map((a) => `📎 ${a.name}`).join('  •  ')}
+              </div>
+            )}
+          </div>
+
+          <div className="sf-field">
+            <label className="sf-label">Initial Story Status</label>
+            <select
+              className="sf-select"
+              value={initialStatus}
+              onChange={(e) => setInitialStatus(e.target.value as 'draft' | 'ready')}
+            >
+              <option value="draft">draft (recommended for review)</option>
+              <option value="ready">ready</option>
+            </select>
+          </div>
+
+          <div className="sf-field">
+            <label className="sf-label">Target Sprint</label>
+            <select
+              className="sf-select"
+              value={sprintId}
+              onChange={(e) => setSprintId(e.target.value)}
+            >
+              <option value="">(Backlog / None)</option>
+              {sprints.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  {sp.id}: {sp.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sf-field">
+            <label className="sf-label">Dispatch Target</label>
+            <select
+              className="sf-select"
+              value={dispatchTarget}
+              onChange={(e) => setDispatchTarget(e.target.value as ExecutionMode)}
+            >
+              <option value="current_chat">Current Chat</option>
+              <option value="background_chat">Background Chat</option>
+            </select>
+          </div>
+
+          <div className="sf-field">
+            <label className="sf-checkbox-row">
+              <input
+                type="checkbox"
+                checked={runSelfAudit}
+                onChange={(e) => setRunSelfAudit(e.target.checked)}
+              />
+              <span>Run completeness &amp; dependency-ordering self-audit before creating stories</span>
+            </label>
+          </div>
+
+          <div className="sf-field-hint">
+            Uses Repo Model ({formatModelLabel(repoConfig?.model ?? 'conversation_default')}) &amp; Thinking Level (
+            {formatThinkingLabel(repoConfig?.thinkingLevel ?? 'conversation_default')}). Generated User Stories are
+            created for developer review and will not be auto-executed.
+          </div>
+        </div>
+        <div className="sf-modal-foot">
+          <div />
+          <div className="sf-row">
+            <button className="sf-btn sm" disabled={busy} onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="sf-btn primary sm"
+              disabled={busy}
+              onClick={() =>
+                void onGenerate({
+                  initialStatus,
+                  sprintId: sprintId || undefined,
+                  dispatchTarget,
+                  runSelfAudit,
+                })
+              }
+            >
+              ⚡ Generate Stories
             </button>
           </div>
         </div>

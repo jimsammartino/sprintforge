@@ -1,0 +1,21 @@
+{
+  "id": "RUN-016",
+  "storyId": "STORY-003",
+  "kind": "verify_plan",
+  "status": "failed",
+  "actor": "story-verifier",
+  "iteration": 1,
+  "conversationId": "2ac0d468-76fd-47b5-b45e-051c54410409",
+  "gitBranch": "story/story-003-auto-generate-dependency-ordered-user-stor",
+  "summary": "Plan Review iteration 1 VERDICT: ISSUES_FOUND (4 issues: ontoolresult modal reset & composite keys, EditEpicModal live-artifact form-state safety & details, file input reset & ref capture, plus test/agent/skill/MCP description precision).",
+  "issues": [
+    "Clear setEditingEpicId(null) and setGenerateStoriesEpicId(null) inside createdApp.ontoolresult on workspace switch (in addition to resetRepoScopedUi) and key EditEpicModal / GenerateEpicStoriesModal with workspacePath:epic.id.",
+    "In EditEpicModal, initialize form state on mount (not useEffect([epic])) so live artifact updates do not wipe unsaved title/description/goals edits; specify header \"Edit Epic — ${epic.id}\", disabled={busy || !title.trim()}, defensive epic.artifacts ?? [], and close only when update_epic succeeds.",
+    "Reset e.target.value = '' on both Epic artifact file inputs, and capture+clear pendingArtifactEpicIdRef.current before awaiting handleAddEpicArtifactFiles.",
+    "Add update_epic artifact-preservation E2E test, document explicit runSelfAudit: false skip behavior in epic-story-generator.md, state AC-3/AC-4 resource review & dependency ordering directly in sprintforge-plan/SKILL.md, and add .describe(...) parity on add_epic_artifact schema fields."
+  ],
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T03:59:21.422Z",
+  "finishedAt": "2026-12-31T03:59:21.422Z"
+}

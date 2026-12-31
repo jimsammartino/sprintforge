@@ -1,0 +1,15 @@
+{
+  "id": "RUN-015",
+  "storyId": "STORY-003",
+  "kind": "plan",
+  "status": "passed",
+  "actor": "story-planner",
+  "iteration": 1,
+  "conversationId": "43846f8f-029e-4e9a-af60-11fa4ca0635e",
+  "gitBranch": "story/story-003-auto-generate-dependency-ordered-user-stor",
+  "summary": "Drafted comprehensive file-by-file execution plan for STORY-003 covering Epic artifact storage & MCP tools, shared UI artifact helpers, EditEpicModal & GenerateEpicStoriesModal, buildGenerateEpicStoriesPrompt, epic-story-generator agent, skill/rule updates, and E2E tests.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T03:56:25.282Z",
+  "finishedAt": "2026-12-31T03:56:25.282Z"
+}
