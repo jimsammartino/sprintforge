@@ -9,6 +9,7 @@ import {
 import type {
   BoardState,
   Epic,
+  ExecutionMode,
   GitStrategy,
   ResolvedStoryModelConfig,
   ResolvedStoryPipelineStrategies,
@@ -28,13 +29,20 @@ function formatStrategyDirective(resolved: ResolvedStoryPipelineStrategies): str
   return `Planning Strategy: ${planningSource} | Development Strategy: ${developmentSource}`;
 }
 
-function formatModelDirective(resolved: ResolvedStoryModelConfig): string {
-  const modelSource =
-    resolved.storyModel === 'repo_default'
+function formatModelDirective(
+  resolved: ResolvedStoryModelConfig,
+  opts?: { scopeLabel?: string; repoOnly?: boolean }
+): string {
+  const scopeLabel = opts?.scopeLabel ?? 'this story';
+  const repoOnly = opts?.repoOnly ?? false;
+  const modelSource = repoOnly
+    ? formatModelLabel(resolved.effectiveModel)
+    : resolved.storyModel === 'repo_default'
       ? `${formatModelLabel(resolved.storyModel)} (inherited from Repo: ${formatModelLabel(resolved.effectiveModel)})`
       : formatModelLabel(resolved.effectiveModel);
-  const thinkingSource =
-    resolved.storyThinkingLevel === 'repo_default'
+  const thinkingSource = repoOnly
+    ? formatThinkingLabel(resolved.effectiveThinkingLevel)
+    : resolved.storyThinkingLevel === 'repo_default'
       ? `${formatThinkingLabel(resolved.storyThinkingLevel)} (inherited from Repo: ${formatThinkingLabel(resolved.effectiveThinkingLevel)})`
       : formatThinkingLabel(resolved.effectiveThinkingLevel);
 
@@ -45,7 +53,7 @@ function formatModelDirective(resolved: ResolvedStoryModelConfig): string {
     const fallbackNote = resolved.xhighFallbackApplied
       ? ` (\`Gemini Carbon\` does not support \`(XHigh)\`, so \`(High)\` is used)`
       : '';
-    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for this story to \`${resolved.subagentModel}\`${fallbackNote}.`;
+    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for ${scopeLabel} to \`${resolved.subagentModel}\`${fallbackNote}.`;
   }
 
   // Case B: Concrete effectiveModel, effectiveThinkingLevel === 'conversation_default'
@@ -54,12 +62,12 @@ function formatModelDirective(resolved: ResolvedStoryModelConfig): string {
       resolved.effectiveModel === 'Gemini Carbon'
         ? ` (if the active conversation uses \`(XHigh)\`, fall back to \`Gemini Carbon (High)\`)`
         : '';
-    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for this story to \`${resolved.effectiveModel}\` paired with the active conversation's current Thinking tier suffix (e.g. \`${resolved.effectiveModel} (High)\`)${carbonNote}.`;
+    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for ${scopeLabel} to \`${resolved.effectiveModel}\` paired with the active conversation's current Thinking tier suffix (e.g. \`${resolved.effectiveModel} (High)\`)${carbonNote}.`;
   }
 
   // Case C: effectiveModel === 'conversation_default', concrete effectiveThinkingLevel
   if (resolved.thinkingSuffix) {
-    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for this story to the active conversation's Gemini model family with suffix \`${resolved.thinkingSuffix}\` (e.g. \`Gemini Neon ${resolved.thinkingSuffix}\`; if the active family lacks \`(XHigh)\`, fall back to \`(High)\`).`;
+    return `${summary} — explicitly set the \`Model\` parameter on EVERY \`invoke_subagent\` call for ${scopeLabel} to the active conversation's Gemini model family with suffix \`${resolved.thinkingSuffix}\` (e.g. \`Gemini Neon ${resolved.thinkingSuffix}\`; if the active family lacks \`(XHigh)\`, fall back to \`(High)\`).`;
   }
 
   // Case D: Both 'conversation_default'
@@ -75,13 +83,78 @@ function formatArtifactsSection(story: Story): string {
     .join('\n')}`;
 }
 
+function formatEpicArtifactsSection(epic: Epic): string {
+  if (!epic.artifacts || epic.artifacts.length === 0) return '';
+  return `Attached Epic Artifacts (MUST be read and reviewed in full):\n${epic.artifacts
+    .map((a) => `- [${a.id}] ${a.name}${a.kind ? ` (${a.kind})` : ''}: \`${a.filePath}\``)
+    .join('\n')}`;
+}
+
 export function buildPlanEpicPrompt(board: BoardState, epic: Epic): string {
   return [
     `Use the \`sprintforge-plan\` workflow for workspace \`${board.workspacePath}\`.`,
     `Help me refine Epic ${epic.id} ("${epic.title}") into well-scoped, testable User Stories.`,
     epic.description ? `Epic description:\n${epic.description}` : '',
     epic.goals.length > 0 ? `Goals:\n${epic.goals.map((g) => `- ${g}`).join('\n')}` : '',
+    formatEpicArtifactsSection(epic),
     `Inspect the codebase first, ask clarifying questions if any requirements are ambiguous, then create stories using the SprintForge MCP tools with explicit acceptance criteria and assign them to ${epic.id}.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export interface GenerateEpicStoriesOptions {
+  initialStatus?: 'draft' | 'ready';
+  sprintId?: string;
+  dispatchTarget?: ExecutionMode;
+  runSelfAudit?: boolean;
+}
+
+export function buildGenerateEpicStoriesPrompt(
+  board: BoardState,
+  epic: Epic,
+  options: GenerateEpicStoriesOptions = {}
+): string {
+  const initialStatus = options.initialStatus ?? 'draft';
+  const sprintId = options.sprintId || undefined;
+  const dispatchTarget: ExecutionMode = options.dispatchTarget ?? 'current_chat';
+  const runSelfAudit = options.runSelfAudit ?? true;
+
+  const resolvedModel = resolveStoryModelConfig(
+    { model: 'repo_default', thinkingLevel: 'repo_default' },
+    board.config
+  );
+  const targetSprint = sprintId ? board.sprints.find((s) => s.id === sprintId) : undefined;
+  const existingEpicStories = board.stories.filter((s) => s.epicId === epic.id);
+  const artifactsSection = formatEpicArtifactsSection(epic) || 'Attached Epic Artifacts: (none)';
+
+  return [
+    `Use the \`sprintforge-plan\` autonomous Epic-to-User-Stories generation workflow for workspace \`${board.workspacePath}\`.`,
+    `Epic: ${epic.id} — ${epic.title} (Status: ${epic.status} | Priority: ${epic.priority})`,
+    epic.description ? `Epic Description:\n${epic.description}` : 'Epic Description: (none)',
+    epic.goals.length > 0
+      ? `Epic Goals:\n${epic.goals.map((g) => `- ${g}`).join('\n')}`
+      : 'Epic Goals: (none listed)',
+    artifactsSection,
+    targetSprint
+      ? `Target Sprint: ${targetSprint.id} — ${targetSprint.name}${targetSprint.goal ? ` (Goal: ${targetSprint.goal})` : ''}`
+      : sprintId
+        ? `Target Sprint: ${sprintId}`
+        : 'Target Sprint: (Backlog / None)',
+    `Initial Story Status: \`${initialStatus}\` | Dispatch Mode: \`${dispatchTarget}\` | Pre-Creation Self-Audit: ${runSelfAudit ? 'enabled (`runSelfAudit: true`)' : 'disabled (`runSelfAudit: false`)'}`,
+    formatModelDirective(resolvedModel, { scopeLabel: 'this Epic story generation', repoOnly: true }),
+    existingEpicStories.length > 0
+      ? `Existing Stories Already Assigned to ${epic.id} (do NOT duplicate):\n${existingEpicStories
+          .map((s) => `- ${s.id}: ${s.title} (${s.status})`)
+          .join('\n')}`
+      : '',
+    `Instructions:`,
+    `1. Call \`get_board_state\` for \`${board.workspacePath}\` (if needed for the latest state) and launch a subagent via \`invoke_subagent\` with \`TypeName: "epic-story-generator"\` and \`Role: "Epic Story Generator"\`, strictly honoring the Repo Model & Thinking Level directive above.`,
+    `2. Pass the full Epic details (${epic.id}), all attached Epic artifact file paths, workspace path (\`${board.workspacePath}\`), target initial status (\`${initialStatus}\`), target sprint (${sprintId ? `\`${sprintId}\`` : 'none'}), existing backlog context, and \`runSelfAudit: ${runSelfAudit}\` to \`epic-story-generator\`.`,
+    `3. Wait for \`epic-story-generator\` to deeply review all available resources — the Epic's description and goals, every attached Epic artifact, the repository codebase and markdown documentation (\`README.md\`, \`AGENTS.md\`, \`ARCHITECTURE.md\`, design docs, and tests), and all existing \`.backlog/\` Epics/Sprints/Stories (to strictly prevent duplicates) — decompose the Epic into right-sized, vertical-slice User Stories in **strict dependency/execution order** with clear In-Scope / Out-of-Scope boundaries and objective, testable Acceptance Criteria${runSelfAudit ? ', perform its completeness & dependency-ordering self-audit to catch missed Epic goals, overlaps, or ordering gaps,' : ' (skipping the optional self-audit since it is disabled),'} and return the final ordered story set.`,
+    `4. Automatically create EVERY returned User Story **in exact dependency order** via \`create_story\` with \`workspacePath: "${board.workspacePath}"\`, \`epicId: "${epic.id}"\`, ${sprintId ? `\`sprintId: "${sprintId}"\`, ` : ''}\`status: "${initialStatus}"\`, \`priority\`, \`title\`, \`description\` (including clear In-Scope / Out-of-Scope boundaries and dependency notes), \`labels\`, \`acceptanceCriteria\` (objective, testable), and optional \`validationCommands\`.`,
+    `5. Call \`open_board\` with \`workspacePath: "${board.workspacePath}"\`, \`view: "board"\`, and \`selectedEpicId: "${epic.id}"\` so the newly created stories appear immediately on the board.`,
+    `6. **Do NOT queue or auto-execute any generated User Stories.** Stop after creating all stories, refreshing the board, and summarizing the created stories in dependency order for developer review.`,
   ]
     .filter(Boolean)
     .join('\n\n');

@@ -1,0 +1,15 @@
+{
+  "id": "RUN-017",
+  "storyId": "STORY-003",
+  "kind": "plan",
+  "status": "passed",
+  "actor": "story-planner",
+  "iteration": 2,
+  "conversationId": "43846f8f-029e-4e9a-af60-11fa4ca0635e",
+  "gitBranch": "story/story-003-auto-generate-dependency-ordered-user-stor",
+  "summary": "Revised STORY-003 execution plan addressing all 4 Plan Verifier issues: ontoolresult modal reset & composite keys, mount-only EditEpicModal state & save semantics, file input reset & ref capture, and test/agent/skill/MCP description precision.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T04:01:26.020Z",
+  "finishedAt": "2026-12-31T04:01:26.020Z"
+}

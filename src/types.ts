@@ -109,6 +109,8 @@ export interface StoryArtifact {
   addedAt: string;
 }
 
+export type BacklogArtifact = StoryArtifact;
+
 export interface AcceptanceCriterion {
   id: string;
   text: string;
@@ -123,6 +125,7 @@ export interface Epic {
   priority: Priority;
   description: string;
   goals: string[];
+  artifacts: StoryArtifact[];
   createdAt: string;
   updatedAt: string;
   filePath?: string;
