@@ -3,8 +3,8 @@ id: STORY-004
 title: Allow users to build a list of Depends On User Stories in the User Story UI
 epicId: EPIC-001
 sprintId: SPRINT-001
-status: validating
-pipelineStage: releasing
+status: done
+pipelineStage: released
 priority: medium
 model: repo_default
 thinkingLevel: repo_default
@@ -53,13 +53,18 @@ acceptanceCriteria:
       plugin/skills/sprintforge-plan/SKILL.md, plugin/skills/sprintforge-execute/SKILL.md, and plugin/rules/AGENTS.md.
 validationCommands: []
 planFilePath: C:\Users\jimsa\source\repos\Antigravity\sprintforge\.backlog\plans\STORY-004-plan.md
-gitBranch: story/story-004-allow-users-to-build-a-list-of-depends-on-
+gitBranch: main
 executionMode: current_chat
-conversationId: c5ce4337-2412-4e9a-99d1-07d6abad28b4
-lastRunId: RUN-031
+conversationId: 6eb3fb9d-8855-466e-9580-eea6a97138c9
+lastRunId: RUN-032
 lastValidationStatus: passed
+releaseVersion: 0.5.0
+releaseTag: v0.5.0
+releaseCommit: c2a93a0bbea179c3006b4dca14940f60909f848d
+deploymentStatus: succeeded
+completedAt: '2026-12-31T04:45:56.673Z'
 createdAt: '2026-12-31T03:55:41.528Z'
-updatedAt: '2026-12-31T04:44:46.169Z'
+updatedAt: '2026-12-31T04:45:57.005Z'
 ---
 
 Allow users to build a list of Depends On User Stories in the User Story UI. The user can click an Add button above the list to add a User Story on which the current User Story depends. The user can click a Remove button to remove a Depends On User Story from the list. A User Story cannot be processed without its Depends On User Stories first having been successfully completed.
