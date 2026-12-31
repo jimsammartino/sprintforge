@@ -1,0 +1,43 @@
+{
+  "id": "RUN-038",
+  "storyId": "STORY-005",
+  "kind": "verify_code",
+  "status": "passed",
+  "actor": "story-verifier",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "779a1da9-ce7f-403a-be02-b395eb8ae27b",
+  "gitBranch": "story/story-005-ambiguity-strategy-option",
+  "diffSummary": "Working tree:\nM .backlog/config.json\n M plugin/agents/story-developer.md\n M plugin/agents/story-planner.md\n M plugin/agents/story-verifier.md\n M plugin/rules/AGENTS.md\n M plugin/skills/sprintforge-execute/SKILL.md\n M src/server.ts\n M src/store.ts\n M src/strategies.ts\n M src/types.ts\n M tests/sprintforge.test.mjs\n M ui/src/App.tsx\n M ui/src/components/Modals.tsx\n M ui/src/components/StoryDrawer.tsx\n M ui/src/prompts.ts\n M ui/src/styles.css\n?? .backlog/plans/STORY-005-plan.md\n?? .backlog/runs/RUN-033.json\n?? .backlog/runs/RUN-034.json\n?? .backlog/runs/RUN-035.json\n?? .backlog/runs/RUN-036.json\n?? .backlog/runs/RUN-037.json\n?? .backlog/stories/STORY-005.md\n\nUnstaged diff:\n.backlog/config.json                       |   8 +-\n plugin/agents/story-developer.md           |  25 ++\n plugin/agents/story-planner.md             |  25 ++\n plugin/agents/story-verifier.md            |  32 +-\n plugin/rules/AGENTS.md                     |  35 +-\n plugin/skills/sprintforge-execute/SKILL.md |  62 +++-\n src/server.ts                              | 138 +++++++-\n src/store.ts                               | 221 ++++++++++++-\n src/strategies.ts                          |  62 +++-\n src/types.ts                               |  35 ++\n tests/sprintforge.test.mjs                 | 496 +++++++++++++++++++++++++++++\n ui/src/App.tsx                             |  47 ++-\n ui/src/components/Modals.tsx               | 109 ++++++-\n ui/src/components/StoryDrawer.tsx          |  81 ++++-\n ui/src/prompts.ts                          |  46 ++-\n ui/src/styles.css                          |  51 +++\n 16 files changed, 1431 insertions(+), 42 deletions(-)",
+  "summary": "Code Verifier Agent (Iteration 1) returned VERDICT: APPROVED across all 4 categories with AC-1 through AC-5 all met and zero issues or out-of-scope edits.",
+  "checks": [],
+  "criterionVerdicts": [
+    {
+      "criterionId": "AC-1",
+      "met": true,
+      "evidence": "Ambiguity Strategy dropdown rendered on ManageReposModal (Add & Edit), WorkspaceModal, SettingsModal, CreateStoryModal, and StoryDrawer, backed by ambiguityStrategy across types.ts, store.ts, and server.ts."
+    },
+    {
+      "criterionId": "AC-2",
+      "met": true,
+      "evidence": "REPO_AMBIGUITY_STRATEGY_OPTIONS provides '[Suggested] Ask me if you have any questions' (default) and 'Use your best judgment'; STORY_AMBIGUITY_STRATEGY_OPTIONS adds '<Use Repo default>' for User Stories only; strict Zod schemas reject 'repo_default' on Repo tools."
+    },
+    {
+      "criterionId": "AC-3",
+      "met": true,
+      "evidence": "resolveStoryPipelineStrategies resolves story/repo ambiguity strategy into effectiveAmbiguityStrategy & askUserOnAmbiguity, surfaced in get_next_queued_story, summarizeStory, ui/src/prompts.ts, SKILL.md, AGENTS.md, and story-{planner,developer,verifier}.md."
+    },
+    {
+      "criterionId": "AC-4",
+      "met": true,
+      "evidence": "Under ask_user, subagents pause with AMBIGUITIES_NEEDING_USER_INPUT (omitting VERDICT / holding finalization), orchestrator suspends without counting against maxReviewIterations or canceling single-pass verification, prompts via ask_question, uses the end user's response as final decision, logs via add_story_decision, and resumes via send_message."
+    },
+    {
+      "criterionId": "AC-5",
+      "met": true,
+      "evidence": "Story.decisionsMade defaults to [] (omitted in YAML when empty), is append-only & idempotently logged via add_story_decision and record_execution_run decisions, preserved across update_story/save_story_plan, and rendered strictly read-only at the bottom of StoryDrawer."
+    }
+  ],
+  "startedAt": "2026-12-31T22:24:09.563Z",
+  "finishedAt": "2026-12-31T22:24:09.563Z"
+}

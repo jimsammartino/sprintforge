@@ -61,9 +61,39 @@ Audit and document **every** issue across these four mandatory categories:
 4. **Out-of-Scope Changes:** Any unrelated cleanups, drive-by refactors,
    unrequested features, or edits to forbidden/unrelated files.
 
+## Ambiguity Handling & Decision Reporting
+
+Respect the resolved **Ambiguity Strategy** (`ask_user` vs `best_judgment`) and
+any prior **Decisions Made** supplied by the orchestrator (never re-ask or
+contradict already-finalized decisions):
+
+- **When `ask_user` (`[Suggested] Ask me if you have any questions`) is active:**
+  Whenever you encounter a genuine ambiguity in requirements, expected
+  behavior, UX/API contracts, or edge-case policy that affects your audit,
+  **pause instead of guessing** and output an `AMBIGUITIES_NEEDING_USER_INPUT`
+  section containing each clarifying question and 2+ concrete options (placing
+  the best option first with a `(Recommended)` prefix). When pausing with
+  `AMBIGUITIES_NEEDING_USER_INPUT`, you MUST **omit** the `VERDICT:` block
+  until after the orchestrator returns the end user's final decision via
+  `send_message` and verification resumes to completion.
+- **When `best_judgment` (`Use your best judgment`) is active:**
+  Resolve ambiguities autonomously using your best engineering judgment without
+  pausing to ask the end user.
+- **Mandatory Decision Reporting (Both Modes):**
+  In your final completed response (alongside the `VERDICT:` block), always
+  include a `DECISIONS_MADE` section listing every jointly made
+  (`source: joint`) or unilateral (`source: unilateral`) decision made on
+  ambiguities (stating the question, final decision, and concise rationale), or
+  `DECISIONS_MADE: none` if no ambiguities arose.
+
 ## Required Output Format (Both Modes)
 
-Always end with a crisp, unambiguous verdict block:
+When pausing under `ask_user` with `AMBIGUITIES_NEEDING_USER_INPUT`, **omit**
+the `VERDICT:` block and wait for the orchestrator to return the user's final
+decision via `send_message`.
+
+Otherwise, always end your completed review with a crisp, unambiguous verdict
+block (plus your `DECISIONS_MADE` section):
 
 ```text
 VERDICT: APPROVED | ISSUES_FOUND

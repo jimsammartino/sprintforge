@@ -9,6 +9,8 @@ import {
 } from '../../src/dependencies';
 import { resolveStoryModelConfig, formatModelLabel, formatThinkingLabel } from '../../src/models';
 import {
+  formatAmbiguityStrategyLabel,
+  formatAmbiguityStrategyShortLabel,
   formatDevelopmentStrategyLabel,
   formatDevelopmentStrategyShortLabel,
   formatPlanningStrategyLabel,
@@ -132,6 +134,23 @@ function storyDevelopmentBadge(
   const isCustom =
     resolved.storyDevelopmentStrategy !== 'repo_default' ||
     resolved.effectiveDevelopmentStrategy !== 'develop_build_verify_iterative';
+  return { text, title, isCustom };
+}
+
+function storyAmbiguityBadge(
+  story: Story,
+  config?: ProjectConfig
+): { text: string; title: string; isCustom: boolean } {
+  const resolved = resolveStoryPipelineStrategies(story, config);
+  const shortEff = formatAmbiguityStrategyShortLabel(resolved.effectiveAmbiguityStrategy);
+  const text = resolved.storyAmbiguityStrategy !== 'repo_default' ? shortEff : `Repo (${shortEff})`;
+  const title =
+    resolved.storyAmbiguityStrategy === 'repo_default'
+      ? `Ambiguity Strategy: ${formatAmbiguityStrategyLabel(resolved.storyAmbiguityStrategy)} → effective: ${formatAmbiguityStrategyLabel(resolved.effectiveAmbiguityStrategy)}`
+      : `Ambiguity Strategy: ${formatAmbiguityStrategyLabel(resolved.storyAmbiguityStrategy)}`;
+  const isCustom =
+    resolved.storyAmbiguityStrategy !== 'repo_default' ||
+    resolved.effectiveAmbiguityStrategy !== 'ask_user';
   return { text, title, isCustom };
 }
 
@@ -401,16 +420,24 @@ export const AppView: React.FC = () => {
           ? ` (effective: ${formatDevelopmentStrategyLabel(resolvedStrategies.effectiveDevelopmentStrategy)})`
           : ''
       }`;
+      const ambiguitySummary = `${formatAmbiguityStrategyLabel(resolvedStrategies.storyAmbiguityStrategy)}${
+        resolvedStrategies.storyAmbiguityStrategy === 'repo_default'
+          ? ` (effective: ${formatAmbiguityStrategyLabel(resolvedStrategies.effectiveAmbiguityStrategy)})`
+          : ''
+      }`;
       const summary = [
         `SprintForge Story ${story.id}: ${story.title}`,
         `Workspace: ${board.workspacePath}`,
         `Status: ${story.status} | Priority: ${story.priority}`,
         `Model: ${modelSummary} | Thinking Level: ${thinkingSummary}${resolved.subagentModel ? ` | Subagent Model: ${resolved.subagentModel}` : ''}`,
-        `Planning Strategy: ${planningSummary} | Development Strategy: ${developmentSummary}`,
+        `Planning Strategy: ${planningSummary} | Development Strategy: ${developmentSummary} | Ambiguity Strategy: ${ambiguitySummary}`,
         story.dependsOn && story.dependsOn.length > 0 ? `Depends On: ${story.dependsOn.join(', ')}` : '',
         story.description ? `Description:\n${story.description}` : '',
         story.artifacts && story.artifacts.length > 0
           ? `Attached Artifacts:\n${story.artifacts.map((a) => `- [${a.id}] ${a.name}: ${a.filePath}`).join('\n')}`
+          : '',
+        story.decisionsMade && story.decisionsMade.length > 0
+          ? `Decisions Made:\n${story.decisionsMade.map((d) => `- [${d.id}] (${d.source}) ${d.question} -> ${d.decision}`).join('\n')}`
           : '',
         story.acceptanceCriteria.length > 0
           ? `Acceptance Criteria:\n${story.acceptanceCriteria.map((c) => `- [${c.met ? 'x' : ' '}] (${c.id}) ${c.text}`).join('\n')}`
@@ -782,6 +809,7 @@ export const AppView: React.FC = () => {
                             const tBadge = storyThinkingBadge(story, board.config);
                             const pBadge = storyPlanningBadge(story, board.config);
                             const dBadge = storyDevelopmentBadge(story, board.config);
+                            const aBadge = storyAmbiguityBadge(story, board.config);
                             return (
                               <div
                                 key={story.id}
@@ -825,6 +853,11 @@ export const AppView: React.FC = () => {
                                       🛠 {dBadge.text}
                                     </span>
                                   )}
+                                  {aBadge.isCustom && (
+                                    <span className="sf-pill" title={aBadge.title}>
+                                      ❓ {aBadge.text}
+                                    </span>
+                                  )}
                                   {story.pipelineStage && story.pipelineStage !== 'idle' && (
                                     <span
                                       className={`sf-pill ${
@@ -860,6 +893,14 @@ export const AppView: React.FC = () => {
                                   )}
                                   {(story.artifacts?.length ?? 0) > 0 && (
                                     <span className="sf-pill">📎 {story.artifacts.length}</span>
+                                  )}
+                                  {(story.decisionsMade?.length ?? 0) > 0 && (
+                                    <span
+                                      className="sf-pill"
+                                      title={`${story.decisionsMade.length} ambiguity decision(s) logged`}
+                                    >
+                                      ⚖ {story.decisionsMade.length}
+                                    </span>
                                   )}
                                 </div>
                                 <div className="sf-card-actions" onClick={(e) => e.stopPropagation()}>
@@ -1228,6 +1269,7 @@ export const AppView: React.FC = () => {
                       const tBadge = storyThinkingBadge(story, board.config);
                       const pBadge = storyPlanningBadge(story, board.config);
                       const dBadge = storyDevelopmentBadge(story, board.config);
+                      const aBadge = storyAmbiguityBadge(story, board.config);
                       const depCount = story.dependsOn?.length ?? 0;
                       const unmetDeps = depCount > 0 ? getUnmetDependencies(story, board.stories) : [];
                       return (
@@ -1254,6 +1296,9 @@ export const AppView: React.FC = () => {
                               </span>
                               <span className="sf-pill" title={dBadge.title}>
                                 🛠 {dBadge.text}
+                              </span>
+                              <span className="sf-pill" title={aBadge.title}>
+                                ❓ {aBadge.text}
                               </span>
                               <span className="sf-pill info">Git: {effectiveGitStrategy(story)}</span>
                               {story.sprintId && <span className="sf-pill">{story.sprintId}</span>}

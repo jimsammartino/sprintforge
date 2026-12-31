@@ -16,18 +16,23 @@ import {
   resolveStoryModelConfig,
 } from './models.js';
 import {
+  DEFAULT_REPO_AMBIGUITY_STRATEGY,
   DEFAULT_REPO_DEVELOPMENT_STRATEGY,
   DEFAULT_REPO_PLANNING_STRATEGY,
+  DEFAULT_STORY_AMBIGUITY_STRATEGY,
   DEFAULT_STORY_DEVELOPMENT_STRATEGY,
   DEFAULT_STORY_PLANNING_STRATEGY,
+  isAmbiguityStrategy,
   isDevelopmentStrategy,
   isPlanningStrategy,
+  isStoryAmbiguityStrategy,
   isStoryDevelopmentStrategy,
   isStoryPlanningStrategy,
   resolveStoryPipelineStrategies,
 } from './strategies.js';
 import type {
   AcceptanceCriterion,
+  AmbiguityStrategy,
   ArtifactKind,
   BoardState,
   CriterionVerdict,
@@ -52,7 +57,11 @@ import type {
   Sprint,
   SprintStatus,
   Story,
+  StoryAmbiguityStrategy,
   StoryArtifact,
+  StoryDecision,
+  StoryDecisionInput,
+  StoryDecisionSource,
   StoryDevelopmentStrategy,
   StoryModelSetting,
   StoryPlanningStrategy,
@@ -115,6 +124,74 @@ function parseArtifacts(raw: unknown, fallbackTimestamp: string): StoryArtifact[
       };
     })
     .filter((a) => Boolean(a.filePath));
+}
+
+function normalizeDecisionKey(question: string, decision: string): string {
+  return `${question.trim().toLowerCase()}\u0000${decision.trim().toLowerCase()}`;
+}
+
+function validateDecisionInputs(inputs: StoryDecisionInput[]): void {
+  for (const item of inputs) {
+    const q = String(item?.question ?? '').trim();
+    const d = String(item?.decision ?? '').trim();
+    if (!q) {
+      throw new Error('Decision question must not be empty.');
+    }
+    if (!d) {
+      throw new Error('Decision text must not be empty.');
+    }
+  }
+}
+
+function sanitizeDecisionForYaml(d: StoryDecision): StoryDecision {
+  const out: StoryDecision = {
+    id: d.id,
+    question: d.question,
+    decision: d.decision,
+    source: d.source,
+    decidedAt: d.decidedAt,
+  };
+  if (d.actor && d.actor.trim()) out.actor = d.actor.trim();
+  if (d.stage && d.stage.trim()) out.stage = d.stage.trim();
+  if (d.rationale && d.rationale.trim()) out.rationale = d.rationale.trim();
+  return out;
+}
+
+function parseDecisionsMade(raw: unknown, fallbackTimestamp: string): StoryDecision[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: StoryDecision[] = [];
+  raw.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const question = String(obj.question ?? '').trim();
+    const decision = String(obj.decision ?? '').trim();
+    if (!question || !decision) return;
+    const actor = obj.actor !== undefined && obj.actor !== null ? String(obj.actor).trim() : '';
+    const stage = obj.stage !== undefined && obj.stage !== null ? String(obj.stage).trim() : '';
+    const rationale = obj.rationale !== undefined && obj.rationale !== null ? String(obj.rationale).trim() : '';
+    const rawDecidedAt =
+      obj.decidedAt instanceof Date
+        ? obj.decidedAt.toISOString()
+        : obj.decidedAt !== undefined && obj.decidedAt !== null
+          ? String(obj.decidedAt).trim()
+          : '';
+    const decidedAt = rawDecidedAt || fallbackTimestamp;
+    const source: StoryDecisionSource = obj.source === 'joint' ? 'joint' : 'unilateral';
+    const rawId = obj.id !== undefined && obj.id !== null ? String(obj.id).trim() : '';
+    const id = rawId || `DEC-${idx + 1}`;
+    const entry: StoryDecision = {
+      id,
+      question,
+      decision,
+      source,
+      decidedAt,
+    };
+    if (actor) entry.actor = actor;
+    if (stage) entry.stage = stage;
+    if (rationale) entry.rationale = rationale;
+    parsed.push(entry);
+  });
+  return parsed;
 }
 
 type ArtifactAttachInput = {
@@ -325,6 +402,7 @@ export class BacklogStore {
       thinkingLevel?: RepoThinkingLevel;
       planningStrategy?: PlanningStrategy;
       developmentStrategy?: DevelopmentStrategy;
+      ambiguityStrategy?: AmbiguityStrategy;
     }
   ): WorkspaceEntry {
     const origResolved = normalizePath(originalPath);
@@ -358,7 +436,8 @@ export class BacklogStore {
           updates.model !== undefined ||
           updates.thinkingLevel !== undefined ||
           updates.planningStrategy !== undefined ||
-          updates.developmentStrategy !== undefined;
+          updates.developmentStrategy !== undefined ||
+          updates.ambiguityStrategy !== undefined;
         if (hasConfigUpdates) {
           const cfg = this.readConfig(nextResolved);
           if (trimmedName) {
@@ -378,6 +457,9 @@ export class BacklogStore {
           if (updates.developmentStrategy !== undefined) {
             cfg.developmentStrategy = updates.developmentStrategy;
           }
+          if (updates.ambiguityStrategy !== undefined) {
+            cfg.ambiguityStrategy = updates.ambiguityStrategy;
+          }
           this.writeConfig(nextResolved, cfg);
         } else if (pathChanged) {
           try {
@@ -393,6 +475,7 @@ export class BacklogStore {
           thinkingLevel: updates.thinkingLevel,
           planningStrategy: updates.planningStrategy,
           developmentStrategy: updates.developmentStrategy,
+          ambiguityStrategy: updates.ambiguityStrategy,
         });
         finalName = cfg.projectName;
       }
@@ -423,6 +506,7 @@ export class BacklogStore {
       let thinkingLevel: RepoThinkingLevel = 'conversation_default';
       let planningStrategy: PlanningStrategy = DEFAULT_REPO_PLANNING_STRATEGY;
       let developmentStrategy: DevelopmentStrategy = DEFAULT_REPO_DEVELOPMENT_STRATEGY;
+      let ambiguityStrategy: AmbiguityStrategy = DEFAULT_REPO_AMBIGUITY_STRATEGY;
       if (initialized) {
         try {
           const cfg = this.readConfig(w.path);
@@ -431,6 +515,7 @@ export class BacklogStore {
           thinkingLevel = cfg.thinkingLevel;
           planningStrategy = cfg.planningStrategy;
           developmentStrategy = cfg.developmentStrategy;
+          ambiguityStrategy = cfg.ambiguityStrategy;
         } catch {
           // Keep registry display name and defaults
         }
@@ -444,6 +529,7 @@ export class BacklogStore {
         thinkingLevel,
         planningStrategy,
         developmentStrategy,
+        ambiguityStrategy,
       };
     });
   }
@@ -646,6 +732,7 @@ export class BacklogStore {
       thinkingLevel?: RepoThinkingLevel;
       planningStrategy?: PlanningStrategy;
       developmentStrategy?: DevelopmentStrategy;
+      ambiguityStrategy?: AmbiguityStrategy;
       buildCommand?: string;
       testCommand?: string;
       deployCommand?: string;
@@ -676,6 +763,7 @@ export class BacklogStore {
       if (opts?.thinkingLevel !== undefined) config.thinkingLevel = opts.thinkingLevel;
       if (opts?.planningStrategy !== undefined) config.planningStrategy = opts.planningStrategy;
       if (opts?.developmentStrategy !== undefined) config.developmentStrategy = opts.developmentStrategy;
+      if (opts?.ambiguityStrategy !== undefined) config.ambiguityStrategy = opts.ambiguityStrategy;
       if (opts?.buildCommand !== undefined) config.buildCommand = opts.buildCommand;
       if (opts?.testCommand !== undefined) config.testCommand = opts.testCommand;
       if (opts?.deployCommand !== undefined) config.deployCommand = opts.deployCommand;
@@ -696,6 +784,7 @@ export class BacklogStore {
         thinkingLevel: opts?.thinkingLevel ?? 'conversation_default',
         planningStrategy: opts?.planningStrategy ?? DEFAULT_REPO_PLANNING_STRATEGY,
         developmentStrategy: opts?.developmentStrategy ?? DEFAULT_REPO_DEVELOPMENT_STRATEGY,
+        ambiguityStrategy: opts?.ambiguityStrategy ?? DEFAULT_REPO_AMBIGUITY_STRATEGY,
         buildCommand: opts?.buildCommand ?? '',
         testCommand: opts?.testCommand ?? '',
         deployCommand: opts?.deployCommand ?? '',
@@ -721,6 +810,7 @@ export class BacklogStore {
       thinkingLevel?: RepoThinkingLevel;
       planningStrategy?: PlanningStrategy;
       developmentStrategy?: DevelopmentStrategy;
+      ambiguityStrategy?: AmbiguityStrategy;
       buildCommand?: string;
       testCommand?: string;
       deployCommand?: string;
@@ -755,6 +845,9 @@ export class BacklogStore {
       developmentStrategy: isDevelopmentStrategy(raw.developmentStrategy)
         ? raw.developmentStrategy
         : DEFAULT_REPO_DEVELOPMENT_STRATEGY,
+      ambiguityStrategy: isAmbiguityStrategy(raw.ambiguityStrategy)
+        ? raw.ambiguityStrategy
+        : DEFAULT_REPO_AMBIGUITY_STRATEGY,
       buildCommand: raw.buildCommand ?? '',
       testCommand: raw.testCommand ?? '',
       deployCommand: raw.deployCommand ?? '',
@@ -788,6 +881,7 @@ export class BacklogStore {
         | 'thinkingLevel'
         | 'planningStrategy'
         | 'developmentStrategy'
+        | 'ambiguityStrategy'
         | 'buildCommand'
         | 'testCommand'
         | 'deployCommand'
@@ -806,6 +900,7 @@ export class BacklogStore {
     if (patch.thinkingLevel !== undefined) cfg.thinkingLevel = patch.thinkingLevel;
     if (patch.planningStrategy !== undefined) cfg.planningStrategy = patch.planningStrategy;
     if (patch.developmentStrategy !== undefined) cfg.developmentStrategy = patch.developmentStrategy;
+    if (patch.ambiguityStrategy !== undefined) cfg.ambiguityStrategy = patch.ambiguityStrategy;
     if (patch.buildCommand !== undefined) cfg.buildCommand = patch.buildCommand;
     if (patch.testCommand !== undefined) cfg.testCommand = patch.testCommand;
     if (patch.deployCommand !== undefined) cfg.deployCommand = patch.deployCommand;
@@ -1110,7 +1205,10 @@ export class BacklogStore {
           evidence: obj.evidence ? String(obj.evidence) : undefined,
         };
       });
-      const artifacts = parseArtifacts(data.artifacts, String(data.updatedAt ?? nowIso()));
+      const fallbackTs =
+        data.updatedAt instanceof Date ? data.updatedAt.toISOString() : String(data.updatedAt ?? nowIso());
+      const artifacts = parseArtifacts(data.artifacts, fallbackTs);
+      const decisionsMade = parseDecisionsMade(data.decisionsMade, fallbackTs);
       return {
         id: String(data.id ?? path.basename(file, '.md')),
         title: String(data.title ?? 'Untitled Story'),
@@ -1128,6 +1226,9 @@ export class BacklogStore {
         developmentStrategy: isStoryDevelopmentStrategy(data.developmentStrategy)
           ? data.developmentStrategy
           : DEFAULT_STORY_DEVELOPMENT_STRATEGY,
+        ambiguityStrategy: isStoryAmbiguityStrategy(data.ambiguityStrategy)
+          ? data.ambiguityStrategy
+          : DEFAULT_STORY_AMBIGUITY_STRATEGY,
         points: typeof data.points === 'number' ? data.points : undefined,
         queueOrder: typeof data.queueOrder === 'number' ? data.queueOrder : undefined,
         labels: Array.isArray(data.labels) ? data.labels.map(String) : [],
@@ -1135,6 +1236,7 @@ export class BacklogStore {
         acceptanceCriteria,
         validationCommands: Array.isArray(data.validationCommands) ? data.validationCommands.map(String) : [],
         artifacts,
+        decisionsMade,
         planFilePath: data.planFilePath ? String(data.planFilePath) : undefined,
         gitBranch: data.gitBranch ? String(data.gitBranch) : undefined,
         worktreePath: data.worktreePath ? String(data.worktreePath) : undefined,
@@ -1292,6 +1394,7 @@ export class BacklogStore {
       thinkingLevel?: StoryThinkingLevel;
       planningStrategy?: StoryPlanningStrategy;
       developmentStrategy?: StoryDevelopmentStrategy;
+      ambiguityStrategy?: StoryAmbiguityStrategy;
       points?: number;
       labels?: string[];
       dependsOn?: string[];
@@ -1339,6 +1442,7 @@ export class BacklogStore {
       thinkingLevel: input.thinkingLevel ?? 'repo_default',
       planningStrategy: input.planningStrategy ?? DEFAULT_STORY_PLANNING_STRATEGY,
       developmentStrategy: input.developmentStrategy ?? DEFAULT_STORY_DEVELOPMENT_STRATEGY,
+      ambiguityStrategy: input.ambiguityStrategy ?? DEFAULT_STORY_AMBIGUITY_STRATEGY,
       points: input.points,
       queueOrder,
       labels: input.labels ?? [],
@@ -1346,6 +1450,7 @@ export class BacklogStore {
       acceptanceCriteria: criteria,
       validationCommands: input.validationCommands ?? [],
       artifacts: input.artifacts ?? [],
+      decisionsMade: [],
       completedAt: status === 'done' ? ts : undefined,
       createdAt: ts,
       updatedAt: ts,
@@ -1368,6 +1473,7 @@ export class BacklogStore {
       thinkingLevel?: StoryThinkingLevel;
       planningStrategy?: StoryPlanningStrategy;
       developmentStrategy?: StoryDevelopmentStrategy;
+      ambiguityStrategy?: StoryAmbiguityStrategy;
       points?: number | null;
       labels?: string[];
       dependsOn?: string[];
@@ -1442,6 +1548,7 @@ export class BacklogStore {
       thinkingLevel: patch.thinkingLevel ?? existing.thinkingLevel,
       planningStrategy: patch.planningStrategy ?? existing.planningStrategy,
       developmentStrategy: patch.developmentStrategy ?? existing.developmentStrategy,
+      ambiguityStrategy: patch.ambiguityStrategy ?? existing.ambiguityStrategy,
       points: patch.points === null ? undefined : (patch.points ?? existing.points),
       queueOrder,
       labels: patch.labels ?? existing.labels,
@@ -1530,6 +1637,86 @@ export class BacklogStore {
     return { removed, story: updatedStory };
   }
 
+  addStoryDecisions(
+    workspacePath: string,
+    storyId: string,
+    inputs: StoryDecisionInput[]
+  ): { added: StoryDecision[]; deduplicated: StoryDecision[]; story: Story } {
+    validateDecisionInputs(inputs);
+    const story = this.getStory(workspacePath, storyId);
+    if (inputs.length === 0) {
+      return { added: [], deduplicated: [], story };
+    }
+
+    const existingByKey = new Map<string, StoryDecision>();
+    for (const d of story.decisionsMade) {
+      existingByKey.set(normalizeDecisionKey(d.question, d.decision), d);
+    }
+
+    let nextNum =
+      story.decisionsMade.reduce((acc, d) => {
+        const m = d.id.match(/^DEC-(\d+)$/);
+        return m ? Math.max(acc, Number.parseInt(m[1], 10)) : acc;
+      }, 0) + 1;
+
+    const added: StoryDecision[] = [];
+    const deduplicated: StoryDecision[] = [];
+
+    for (const item of inputs) {
+      const question = String(item.question ?? '').trim();
+      const decision = String(item.decision ?? '').trim();
+      const key = normalizeDecisionKey(question, decision);
+      const existingMatch = existingByKey.get(key);
+      if (existingMatch) {
+        deduplicated.push(existingMatch);
+        continue;
+      }
+
+      const actor = item.actor !== undefined && item.actor !== null ? String(item.actor).trim() : '';
+      const stage = item.stage !== undefined && item.stage !== null ? String(item.stage).trim() : '';
+      const rationale = item.rationale !== undefined && item.rationale !== null ? String(item.rationale).trim() : '';
+      const rawDecidedAt = item.decidedAt !== undefined && item.decidedAt !== null ? String(item.decidedAt).trim() : '';
+
+      const created: StoryDecision = {
+        id: `DEC-${nextNum++}`,
+        question,
+        decision,
+        source: item.source === 'joint' ? 'joint' : 'unilateral',
+        decidedAt: rawDecidedAt || nowIso(),
+      };
+      if (actor) created.actor = actor;
+      if (stage) created.stage = stage;
+      if (rationale) created.rationale = rationale;
+
+      existingByKey.set(key, created);
+      added.push(created);
+    }
+
+    if (added.length === 0) {
+      return { added: [], deduplicated, story };
+    }
+
+    const updated: Story = {
+      ...story,
+      decisionsMade: [...story.decisionsMade, ...added],
+      updatedAt: nowIso(),
+    };
+    const saved = this.saveStory(workspacePath, updated);
+    return { added, deduplicated, story: saved };
+  }
+
+  addStoryDecision(
+    workspacePath: string,
+    storyId: string,
+    input: StoryDecisionInput
+  ): { decision: StoryDecision; deduplicated: boolean; story: Story } {
+    const { added, deduplicated, story } = this.addStoryDecisions(workspacePath, storyId, [input]);
+    if (added.length > 0) {
+      return { decision: added[0], deduplicated: false, story };
+    }
+    return { decision: deduplicated[0], deduplicated: true, story };
+  }
+
   private saveStory(workspacePath: string, story: Story): Story {
     fs.mkdirSync(this.storiesDir(workspacePath), { recursive: true });
     const filePath = path.join(this.storiesDir(workspacePath), `${story.id}.md`);
@@ -1546,6 +1733,7 @@ export class BacklogStore {
         thinkingLevel: story.thinkingLevel,
         planningStrategy: story.planningStrategy,
         developmentStrategy: story.developmentStrategy,
+        ambiguityStrategy: story.ambiguityStrategy,
         points: story.points,
         queueOrder: story.queueOrder,
         labels: story.labels,
@@ -1553,6 +1741,8 @@ export class BacklogStore {
         acceptanceCriteria: story.acceptanceCriteria,
         validationCommands: story.validationCommands,
         artifacts: story.artifacts.length > 0 ? story.artifacts : undefined,
+        decisionsMade:
+          story.decisionsMade.length > 0 ? story.decisionsMade.map(sanitizeDecisionForYaml) : undefined,
         planFilePath: story.planFilePath,
         gitBranch: story.gitBranch,
         worktreePath: story.worktreePath,
@@ -1764,9 +1954,18 @@ export class BacklogStore {
       nextStoryStatus?: StoryStatus;
       nextPipelineStage?: PipelineStage;
       blockerReason?: string;
+      decisions?: StoryDecisionInput[];
     }
-  ): { run: ExecutionRun; story: Story } {
+  ): {
+    run: ExecutionRun;
+    story: Story;
+    addedDecisions: StoryDecision[];
+    deduplicatedDecisions: StoryDecision[];
+  } {
     const story = this.getStory(workspacePath, input.storyId);
+    if (input.decisions && input.decisions.length > 0) {
+      validateDecisionInputs(input.decisions);
+    }
     const cfg = this.readConfig(workspacePath);
     const id = padId('RUN', cfg.nextIds.run++);
     this.writeConfig(workspacePath, cfg);
@@ -1826,7 +2025,21 @@ export class BacklogStore {
       blockerReason: input.blockerReason !== undefined ? input.blockerReason : story.blockerReason,
     });
 
-    return { run, story: updatedStory };
+    if (input.decisions && input.decisions.length > 0) {
+      const { added, deduplicated, story: storyWithDecisions } = this.addStoryDecisions(
+        workspacePath,
+        story.id,
+        input.decisions
+      );
+      return {
+        run,
+        story: storyWithDecisions,
+        addedDecisions: added,
+        deduplicatedDecisions: deduplicated,
+      };
+    }
+
+    return { run, story: updatedStory, addedDecisions: [], deduplicatedDecisions: [] };
   }
 
   // ------ Full Board Snapshot ------

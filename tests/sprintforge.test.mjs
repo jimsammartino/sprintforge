@@ -947,16 +947,20 @@ test('SprintForge Planning & Development Strategy settings (AC-1, AC-2, defaults
     assert.deepEqual(peekDefault.structuredContent.effectivePipelineStrategies, {
       storyPlanningStrategy: 'repo_default',
       storyDevelopmentStrategy: 'repo_default',
+      storyAmbiguityStrategy: 'repo_default',
       repoPlanningStrategy: 'plan_verify_iterative',
       repoDevelopmentStrategy: 'develop_build_verify_iterative',
+      repoAmbiguityStrategy: 'ask_user',
       effectivePlanningStrategy: 'plan_verify_iterative',
       effectiveDevelopmentStrategy: 'develop_build_verify_iterative',
+      effectiveAmbiguityStrategy: 'ask_user',
       runPlanner: true,
       runPlanVerifier: true,
       iteratePlanVerification: true,
       runCodeVerifier: true,
       iterateCodeVerification: true,
       iterateBuildFixes: true,
+      askUserOnAmbiguity: true,
     });
     const peekDefaultText = peekDefault.content[0].text;
     assert.ok(
@@ -984,16 +988,20 @@ test('SprintForge Planning & Development Strategy settings (AC-1, AC-2, defaults
     assert.deepEqual(peekOnce.structuredContent.effectivePipelineStrategies, {
       storyPlanningStrategy: 'repo_default',
       storyDevelopmentStrategy: 'repo_default',
+      storyAmbiguityStrategy: 'repo_default',
       repoPlanningStrategy: 'plan_verify_once',
       repoDevelopmentStrategy: 'develop_build_verify_once',
+      repoAmbiguityStrategy: 'ask_user',
       effectivePlanningStrategy: 'plan_verify_once',
       effectiveDevelopmentStrategy: 'develop_build_verify_once',
+      effectiveAmbiguityStrategy: 'ask_user',
       runPlanner: true,
       runPlanVerifier: true,
       iteratePlanVerification: false,
       runCodeVerifier: true,
       iterateCodeVerification: false,
       iterateBuildFixes: false,
+      askUserOnAmbiguity: true,
     });
     const peekOnceText = peekOnce.content[0].text;
     assert.ok(
@@ -1040,16 +1048,20 @@ test('SprintForge Planning & Development Strategy settings (AC-1, AC-2, defaults
     assert.deepEqual(peekPlanOnly.structuredContent.effectivePipelineStrategies, {
       storyPlanningStrategy: 'plan_only',
       storyDevelopmentStrategy: 'repo_default',
+      storyAmbiguityStrategy: 'repo_default',
       repoPlanningStrategy: 'plan_verify_once',
       repoDevelopmentStrategy: 'develop_build_verify_once',
+      repoAmbiguityStrategy: 'ask_user',
       effectivePlanningStrategy: 'plan_only',
       effectiveDevelopmentStrategy: 'develop_build_verify_once',
+      effectiveAmbiguityStrategy: 'ask_user',
       runPlanner: true,
       runPlanVerifier: false,
       iteratePlanVerification: false,
       runCodeVerifier: true,
       iterateCodeVerification: false,
       iterateBuildFixes: false,
+      askUserOnAmbiguity: true,
     });
     assert.ok(
       peekPlanOnly.content[0].text.includes('Planning Strategy: Plan only |'),
@@ -1065,16 +1077,20 @@ test('SprintForge Planning & Development Strategy settings (AC-1, AC-2, defaults
     assert.deepEqual(peekNoPlan.structuredContent.effectivePipelineStrategies, {
       storyPlanningStrategy: 'no_planning',
       storyDevelopmentStrategy: 'develop_build_only',
+      storyAmbiguityStrategy: 'repo_default',
       repoPlanningStrategy: 'plan_verify_once',
       repoDevelopmentStrategy: 'develop_build_verify_once',
+      repoAmbiguityStrategy: 'ask_user',
       effectivePlanningStrategy: 'no_planning',
       effectiveDevelopmentStrategy: 'develop_build_only',
+      effectiveAmbiguityStrategy: 'ask_user',
       runPlanner: false,
       runPlanVerifier: false,
       iteratePlanVerification: false,
       runCodeVerifier: false,
       iterateCodeVerification: false,
       iterateBuildFixes: true,
+      askUserOnAmbiguity: true,
     });
 
     // Verify update_story accepts all valid strategies
@@ -1848,6 +1864,486 @@ test('SprintForge Depends On & Depended On By User Stories (AC-1 through AC-5, c
       !s4DiskAfterDelete.includes('dependsOn:'),
       'Disk frontmatter should omit dependsOn once last dependency is removed via delete_story'
     );
+  } finally {
+    await client.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+  }
+});
+
+test('SprintForge Ambiguity Strategy & Read-Only Decisions Made (AC-1 through AC-5)', async () => {
+  assert.ok(fs.existsSync(serverBundle), 'Server bundle must exist');
+  assert.ok(fs.existsSync(uiBundle), 'UI single-file bundle must exist');
+
+  // 1. UI bundle assertions (AC-1, AC-2, AC-3, AC-4, AC-5)
+  const uiHtml = fs.readFileSync(uiBundle, 'utf8');
+  for (const snippet of [
+    'Ambiguity Strategy',
+    '[Suggested] Ask me if you have any questions',
+    'Use your best judgment',
+    '<Use Repo default>',
+    'Decisions Made',
+    'Read-only',
+    'No ambiguity decisions logged yet.',
+    'Joint (User)',
+    'Unilateral (Agent)',
+    'AMBIGUITIES_NEEDING_USER_INPUT',
+    'ask_question',
+    'add_story_decision',
+    'DECISIONS_MADE',
+  ]) {
+    assert.ok(uiHtml.includes(snippet), `UI bundle should contain "${snippet}"`);
+  }
+
+  // 2. Plugin docs sync assertions (AC-3, AC-4, AC-5)
+  const pluginFiles = [
+    path.join(rootDir, 'plugin', 'skills', 'sprintforge-execute', 'SKILL.md'),
+    path.join(rootDir, 'plugin', 'rules', 'AGENTS.md'),
+    path.join(rootDir, 'plugin', 'agents', 'story-planner.md'),
+    path.join(rootDir, 'plugin', 'agents', 'story-developer.md'),
+    path.join(rootDir, 'plugin', 'agents', 'story-verifier.md'),
+  ];
+  for (const filePath of pluginFiles) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    for (const snippet of ['ask_user', 'best_judgment', 'AMBIGUITIES_NEEDING_USER_INPUT', 'DECISIONS_MADE']) {
+      assert.ok(content.includes(snippet), `${path.relative(rootDir, filePath)} should include "${snippet}"`);
+    }
+  }
+
+  for (const filePath of [
+    path.join(rootDir, 'plugin', 'skills', 'sprintforge-execute', 'SKILL.md'),
+    path.join(rootDir, 'plugin', 'rules', 'AGENTS.md'),
+  ]) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    for (const snippet of [
+      'add_story_decision',
+      'ask_question',
+      'maxReviewIterations',
+      'plan_verify_once',
+      'develop_build_verify_once',
+    ]) {
+      assert.ok(content.includes(snippet), `${path.relative(rootDir, filePath)} should include "${snippet}"`);
+    }
+  }
+
+  const verifierMd = fs.readFileSync(path.join(rootDir, 'plugin', 'agents', 'story-verifier.md'), 'utf8');
+  assert.ok(
+    verifierMd.includes('omit') && verifierMd.includes('VERDICT:') && verifierMd.includes('AMBIGUITIES_NEEDING_USER_INPUT'),
+    'story-verifier.md must explicitly instruct omitting VERDICT: when paused with AMBIGUITIES_NEEDING_USER_INPUT'
+  );
+
+  // 3. MCP Server E2E tests
+  const dataDir = makeTempDir('sf-ambig-data-');
+  const { repoDir, remoteDir } = initTempGitRepoWithRemote();
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverBundle, '--data-dir', dataDir, '--html', uiBundle],
+  });
+  const client = new Client({ name: 'sprintforge-ambiguity-test', version: '0.2.0' });
+
+  const assertToolRejected = async (name, args, msg) => {
+    let rejected = false;
+    try {
+      const res = await client.callTool({ name, arguments: args });
+      if (res.isError) rejected = true;
+    } catch {
+      rejected = true;
+    }
+    assert.ok(rejected, msg);
+  };
+
+  try {
+    await client.connect(transport);
+
+    // MCP Tool Registration
+    const toolsRes = await client.listTools();
+    const toolNames = new Set(toolsRes.tools.map((t) => t.name));
+    assert.ok(toolNames.has('add_story_decision'), 'add_story_decision tool must be registered');
+
+    // Repo Defaults (AC-1, AC-2)
+    const initRes = await client.callTool({
+      name: 'init_or_select_workspace',
+      arguments: {
+        workspacePath: repoDir,
+        projectName: 'AmbiguityProj',
+        gitStrategy: 'feature_branch',
+        defaultBaseBranch: 'main',
+      },
+    });
+    assert.ok(!initRes.isError);
+    assert.equal(initRes.structuredContent.board.config.ambiguityStrategy, 'ask_user');
+    assert.equal(initRes.structuredContent.board.workspaces[0].ambiguityStrategy, 'ask_user');
+    assert.ok(
+      initRes.content[0].text.includes('Ambiguity Strategy: [Suggested] Ask me if you have any questions'),
+      'summarizeBoard should display Repo Ambiguity Strategy'
+    );
+
+    const diskConfig = JSON.parse(fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8'));
+    assert.equal(diskConfig.ambiguityStrategy, 'ask_user');
+
+    // Story Defaults (AC-1, AC-2, AC-5)
+    const sDefaultRes = await client.callTool({
+      name: 'create_story',
+      arguments: {
+        title: 'Default Ambiguity Story',
+        description: 'Inherits Repo default ambiguity strategy.',
+        status: 'queued',
+      },
+    });
+    assert.ok(!sDefaultRes.isError);
+    const sDefault = sDefaultRes.structuredContent.story;
+    assert.equal(sDefault.ambiguityStrategy, 'repo_default');
+    assert.deepEqual(sDefault.decisionsMade, []);
+
+    const sDefaultDisk = fs.readFileSync(path.join(repoDir, '.backlog', 'stories', `${sDefault.id}.md`), 'utf8');
+    assert.ok(sDefaultDisk.includes('ambiguityStrategy: repo_default'));
+    assert.ok(!sDefaultDisk.includes('decisionsMade:'), 'Empty decisionsMade must be omitted from YAML frontmatter');
+
+    // Strict Zod Schema Validation (AC-2)
+    await assertToolRejected(
+      'init_or_select_workspace',
+      { workspacePath: repoDir, ambiguityStrategy: 'repo_default' },
+      'init_or_select_workspace must reject ambiguityStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'init_or_select_workspace',
+      { workspacePath: repoDir, ambiguityStrategy: 'guess_wildly' },
+      'init_or_select_workspace must reject invalid ambiguityStrategy'
+    );
+    await assertToolRejected(
+      'update_project_config',
+      { ambiguityStrategy: 'repo_default' },
+      'update_project_config must reject ambiguityStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'update_project_config',
+      { ambiguityStrategy: 'guess_wildly' },
+      'update_project_config must reject invalid ambiguityStrategy'
+    );
+    await assertToolRejected(
+      'app_update_workspace',
+      { originalPath: repoDir, ambiguityStrategy: 'repo_default' },
+      'app_update_workspace must reject ambiguityStrategy: repo_default'
+    );
+    await assertToolRejected(
+      'app_update_workspace',
+      { originalPath: repoDir, ambiguityStrategy: 'guess_wildly' },
+      'app_update_workspace must reject invalid ambiguityStrategy'
+    );
+    await assertToolRejected(
+      'create_story',
+      { title: 'Invalid Ambiguity', ambiguityStrategy: 'guess_wildly' },
+      'create_story must reject invalid ambiguityStrategy'
+    );
+    await assertToolRejected(
+      'update_story',
+      { id: sDefault.id, ambiguityStrategy: 'guess_wildly' },
+      'update_story must reject invalid ambiguityStrategy'
+    );
+    await assertToolRejected(
+      'add_story_decision',
+      { storyId: sDefault.id, question: '   ', decision: 'Use X', source: 'joint' },
+      'add_story_decision must reject blank question'
+    );
+    await assertToolRejected(
+      'add_story_decision',
+      { storyId: sDefault.id, question: 'Which option?', decision: '   ', source: 'joint' },
+      'add_story_decision must reject blank decision'
+    );
+    await assertToolRejected(
+      'add_story_decision',
+      { storyId: sDefault.id, question: 'Which option?', decision: 'Option A', source: 'magic' },
+      'add_story_decision must reject invalid source'
+    );
+
+    // Resolution & Inheritance via get_next_queued_story (AC-3)
+    const peekAskUser = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekAskUser.structuredContent.effectivePipelineStrategies.storyAmbiguityStrategy, 'repo_default');
+    assert.equal(peekAskUser.structuredContent.effectivePipelineStrategies.repoAmbiguityStrategy, 'ask_user');
+    assert.equal(peekAskUser.structuredContent.effectivePipelineStrategies.effectiveAmbiguityStrategy, 'ask_user');
+    assert.equal(peekAskUser.structuredContent.effectivePipelineStrategies.askUserOnAmbiguity, true);
+    assert.ok(
+      peekAskUser.content[0].text.includes(
+        'Ambiguity Strategy: <Use Repo default> (effective: [Suggested] Ask me if you have any questions)'
+      ),
+      'summarizeStory should show inherited effective Ambiguity Strategy'
+    );
+
+    // Update Repo config to best_judgment -> same repo_default story inherits best_judgment
+    const cfgBestRes = await client.callTool({
+      name: 'update_project_config',
+      arguments: { ambiguityStrategy: 'best_judgment' },
+    });
+    assert.ok(!cfgBestRes.isError);
+    assert.equal(cfgBestRes.structuredContent.config.ambiguityStrategy, 'best_judgment');
+
+    const peekBestJudgment = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(
+      peekBestJudgment.structuredContent.effectivePipelineStrategies.effectiveAmbiguityStrategy,
+      'best_judgment'
+    );
+    assert.equal(peekBestJudgment.structuredContent.effectivePipelineStrategies.askUserOnAmbiguity, false);
+    assert.ok(
+      peekBestJudgment.content[0].text.includes(
+        'Ambiguity Strategy: <Use Repo default> (effective: Use your best judgment)'
+      ),
+      'summarizeStory should show updated inherited Ambiguity Strategy'
+    );
+
+    // Story explicitly overriding ambiguityStrategy: 'ask_user' overrides Repo 'best_judgment'
+    const sOverrideRes = await client.callTool({
+      name: 'create_story',
+      arguments: {
+        title: 'Explicit Ask User Story',
+        status: 'queued',
+        ambiguityStrategy: 'ask_user',
+      },
+    });
+    assert.ok(!sOverrideRes.isError);
+    const sOverride = sOverrideRes.structuredContent.story;
+
+    await client.callTool({
+      name: 'reorder_queue',
+      arguments: { orderedStoryIds: [sOverride.id, sDefault.id] },
+    });
+    const peekOverride = await client.callTool({ name: 'get_next_queued_story', arguments: {} });
+    assert.equal(peekOverride.structuredContent.story.id, sOverride.id);
+    assert.equal(peekOverride.structuredContent.effectivePipelineStrategies.storyAmbiguityStrategy, 'ask_user');
+    assert.equal(peekOverride.structuredContent.effectivePipelineStrategies.repoAmbiguityStrategy, 'best_judgment');
+    assert.equal(peekOverride.structuredContent.effectivePipelineStrategies.effectiveAmbiguityStrategy, 'ask_user');
+    assert.equal(peekOverride.structuredContent.effectivePipelineStrategies.askUserOnAmbiguity, true);
+
+    // Repo edit via app_update_workspace persists ambiguityStrategy on disk & enriched workspace
+    const wsUpdateRes = await client.callTool({
+      name: 'app_update_workspace',
+      arguments: { originalPath: repoDir, ambiguityStrategy: 'ask_user' },
+    });
+    assert.ok(!wsUpdateRes.isError);
+    assert.equal(wsUpdateRes.structuredContent.board.config.ambiguityStrategy, 'ask_user');
+    assert.equal(wsUpdateRes.structuredContent.board.workspaces[0].ambiguityStrategy, 'ask_user');
+    const diskConfigAfterWs = JSON.parse(fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8'));
+    assert.equal(diskConfigAfterWs.ambiguityStrategy, 'ask_user');
+
+    // Decisions Made Persistence, Idempotent Deduplication, Atomicity & Preservation (AC-5)
+    const dec1Res = await client.callTool({
+      name: 'add_story_decision',
+      arguments: {
+        storyId: sDefault.id,
+        question: 'Should validation errors block submission or warn?',
+        decision: 'Block submission with inline error messages',
+        source: 'joint',
+        actor: 'story-planner',
+        stage: 'planning',
+        rationale: 'User selected strict validation via ask_question prompt.',
+      },
+    });
+    assert.ok(!dec1Res.isError);
+    assert.equal(dec1Res.structuredContent.deduplicated, false);
+    assert.equal(dec1Res.structuredContent.decision.id, 'DEC-1');
+    assert.equal(dec1Res.structuredContent.decision.source, 'joint');
+    assert.equal(dec1Res.structuredContent.story.decisionsMade.length, 1);
+
+    const sDefaultDiskAfterDec1 = fs.readFileSync(
+      path.join(repoDir, '.backlog', 'stories', `${sDefault.id}.md`),
+      'utf8'
+    );
+    assert.ok(sDefaultDiskAfterDec1.includes('decisionsMade:'));
+    assert.ok(sDefaultDiskAfterDec1.includes('DEC-1'));
+    assert.ok(!sDefaultDiskAfterDec1.includes('undefined'), 'YAML must not contain literal undefined');
+
+    // Re-logging same question+decision (different case & whitespace) -> idempotent deduplication!
+    const dec1DupRes = await client.callTool({
+      name: 'add_story_decision',
+      arguments: {
+        storyId: sDefault.id,
+        question: '  should validation errors block submission or warn?  ',
+        decision: '  BLOCK SUBMISSION WITH INLINE ERROR MESSAGES ',
+        source: 'joint',
+        actor: 'story-planner',
+        stage: 'planning',
+      },
+    });
+    assert.ok(!dec1DupRes.isError);
+    assert.equal(dec1DupRes.structuredContent.deduplicated, true);
+    assert.equal(dec1DupRes.structuredContent.decision.id, 'DEC-1');
+    assert.equal(dec1DupRes.structuredContent.story.decisionsMade.length, 1);
+
+    // record_execution_run with existing DEC-1 + new unilateral decision + within-batch duplicate -> appends ONLY DEC-2
+    const runWithDecsRes = await client.callTool({
+      name: 'record_execution_run',
+      arguments: {
+        storyId: sDefault.id,
+        kind: 'implement',
+        status: 'passed',
+        actor: 'story-developer',
+        summary: 'Implemented feature with ambiguity decisions logged.',
+        decisions: [
+          {
+            question: 'Should validation errors block submission or warn?',
+            decision: 'Block submission with inline error messages',
+            source: 'joint',
+          },
+          {
+            question: 'Which timestamp format should logs use?',
+            decision: 'Use ISO-8601 UTC timestamps',
+            source: 'unilateral',
+            actor: 'story-developer',
+            stage: 'developing',
+            rationale: 'Matches existing store timestamps.',
+          },
+          {
+            question: '  which timestamp format should logs use? ',
+            decision: 'use iso-8601 utc timestamps',
+            source: 'unilateral',
+          },
+        ],
+      },
+    });
+    assert.ok(!runWithDecsRes.isError);
+    assert.equal(runWithDecsRes.structuredContent.addedDecisions.length, 1);
+    assert.equal(runWithDecsRes.structuredContent.addedDecisions[0].id, 'DEC-2');
+    assert.equal(runWithDecsRes.structuredContent.deduplicatedDecisions.length, 2);
+    assert.deepEqual(
+      runWithDecsRes.structuredContent.story.decisionsMade.map((d) => d.id),
+      ['DEC-1', 'DEC-2']
+    );
+
+    // Pre-validation atomicity on invalid record_execution_run decisions: must NOT burn nextIds.run or write RUN-xxx.json
+    const cfgBeforeInvalidRun = JSON.parse(fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8'));
+    const runsBeforeInvalid = fs.readdirSync(path.join(repoDir, '.backlog', 'runs'));
+    await assertToolRejected(
+      'record_execution_run',
+      {
+        storyId: sDefault.id,
+        kind: 'implement',
+        status: 'passed',
+        summary: 'Invalid decision batch test',
+        decisions: [
+          { question: 'Valid question', decision: '   ', source: 'unilateral' },
+        ],
+      },
+      'record_execution_run must reject blank decision text'
+    );
+    const cfgAfterInvalidRun = JSON.parse(fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8'));
+    const runsAfterInvalid = fs.readdirSync(path.join(repoDir, '.backlog', 'runs'));
+    assert.equal(
+      cfgAfterInvalidRun.nextIds.run,
+      cfgBeforeInvalidRun.nextIds.run,
+      'Invalid decisions on record_execution_run must not increment nextIds.run'
+    );
+    assert.deepEqual(
+      runsAfterInvalid,
+      runsBeforeInvalid,
+      'Invalid decisions on record_execution_run must not create orphaned RUN-xxx.json files'
+    );
+
+    // Preservation across update_story & save_story_plan (AC-5 read-only / append-only)
+    const updateAfterDecs = await client.callTool({
+      name: 'update_story',
+      arguments: {
+        id: sDefault.id,
+        title: 'Default Ambiguity Story (Updated)',
+        description: 'Updated description text.',
+        ambiguityStrategy: 'best_judgment',
+      },
+    });
+    assert.ok(!updateAfterDecs.isError);
+    assert.deepEqual(
+      updateAfterDecs.structuredContent.story.decisionsMade.map((d) => d.id),
+      ['DEC-1', 'DEC-2']
+    );
+    assert.ok(
+      updateAfterDecs.content[0].text.includes('Decisions Made (2):'),
+      'summarizeStory should include logged Decisions Made'
+    );
+
+    const savePlanAfterDecs = await client.callTool({
+      name: 'save_story_plan',
+      arguments: {
+        storyId: sDefault.id,
+        planMarkdown: '# Plan preserving decisions',
+      },
+    });
+    assert.ok(!savePlanAfterDecs.isError);
+    assert.deepEqual(
+      savePlanAfterDecs.structuredContent.story.decisionsMade.map((d) => d.id),
+      ['DEC-1', 'DEC-2']
+    );
+
+    // Backwards compatibility with legacy config.json and legacy STORY-099.md (plus null-safe malformed entry)
+    const legacyCfg = JSON.parse(fs.readFileSync(path.join(repoDir, '.backlog', 'config.json'), 'utf8'));
+    delete legacyCfg.ambiguityStrategy;
+    fs.writeFileSync(path.join(repoDir, '.backlog', 'config.json'), JSON.stringify(legacyCfg, null, 2) + '\n', 'utf8');
+
+    const legacyStoryMd = [
+      '---',
+      'id: STORY-099',
+      'title: Legacy Story Without Ambiguity Strategy',
+      'status: ready',
+      'priority: medium',
+      'labels: []',
+      'acceptanceCriteria: []',
+      'validationCommands: []',
+      'createdAt: 2025-01-01T00:00:00.000Z',
+      'updatedAt: 2025-01-01T00:00:00.000Z',
+      '---',
+      '',
+      'Legacy body.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(repoDir, '.backlog', 'stories', 'STORY-099.md'), legacyStoryMd, 'utf8');
+
+    const malformedDecisionsStoryMd = [
+      '---',
+      'id: STORY-098',
+      'title: Story With Partial Null Decision Fields',
+      'status: ready',
+      'priority: low',
+      'labels: []',
+      'acceptanceCriteria: []',
+      'validationCommands: []',
+      'decisionsMade:',
+      '  - id: null',
+      '    question: null',
+      '    decision: Valid',
+      '  - id: DEC-7',
+      '    question: Keep retries?',
+      '    decision: Yes, 3 retries',
+      '    source: joint',
+      '    actor: null',
+      '    stage: null',
+      '    rationale: null',
+      '    decidedAt: null',
+      'createdAt: 2025-01-01T00:00:00.000Z',
+      'updatedAt: 2025-01-01T00:00:00.000Z',
+      '---',
+      '',
+      'Null-safety check.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(
+      path.join(repoDir, '.backlog', 'stories', 'STORY-098.md'),
+      malformedDecisionsStoryMd,
+      'utf8'
+    );
+
+    const legacyBoard = (await client.callTool({ name: 'get_board_state', arguments: {} })).structuredContent.board;
+    assert.equal(legacyBoard.config.ambiguityStrategy, 'ask_user');
+    const legacyStory = legacyBoard.stories.find((s) => s.id === 'STORY-099');
+    assert.ok(legacyStory);
+    assert.equal(legacyStory.ambiguityStrategy, 'repo_default');
+    assert.deepEqual(legacyStory.decisionsMade, []);
+
+    const nullSafeStory = legacyBoard.stories.find((s) => s.id === 'STORY-098');
+    assert.ok(nullSafeStory);
+    assert.equal(nullSafeStory.decisionsMade.length, 1);
+    assert.equal(nullSafeStory.decisionsMade[0].id, 'DEC-7');
+    assert.equal(nullSafeStory.decisionsMade[0].actor, undefined);
+    assert.equal(nullSafeStory.decisionsMade[0].stage, undefined);
+    assert.equal(nullSafeStory.decisionsMade[0].rationale, undefined);
+    assert.equal(nullSafeStory.decisionsMade[0].decidedAt, '2025-01-01T00:00:00.000Z');
   } finally {
     await client.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

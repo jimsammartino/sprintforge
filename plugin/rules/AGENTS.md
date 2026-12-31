@@ -4,10 +4,12 @@ When working on any Epic, Sprint, or User Story tracked by SprintForge:
 
 - Keep `.backlog/` synchronized through the SprintForge MCP tools (`create_*`,
   `update_*`, `add_epic_artifact`, `remove_epic_artifact`,
-  `add_story_artifact`, `remove_story_artifact`, `save_story_plan`,
+  `add_story_artifact`, `remove_story_artifact`, `add_story_decision`,
+  `save_story_plan`,
   `queue_story`, `prepare_story_git`, `run_validation_checks`,
   `record_execution_run`, `release_story_git`, `get_daily_progress_report`)
-  rather than leaving story status, artifacts, or `pipelineStage` stale.
+  rather than leaving story status, artifacts, decisions, or `pipelineStage`
+  stale.
 - Always pass any artifacts attached to a User Story (`story.artifacts`) to the
   Planner, Developer, and Verifier subagents so they review them alongside the
   story description and acceptance criteria, and always pass any artifacts
@@ -32,16 +34,37 @@ When working on any Epic, Sprint, or User Story tracked by SprintForge:
   `story.dependsOn` has `status: "done"` (if any dependency is incomplete, do
   NOT process the story — report the unmet dependencies clearly and stop), then
   honor its resolved `model`,
-  `thinkingLevel`, `planningStrategy`, and `developmentStrategy` settings by
+  `thinkingLevel`, `planningStrategy`, `developmentStrategy`, and
+  `ambiguityStrategy` settings by
   resolving `"repo_default"` (`<Use Repo default>`) against the Repo's
-  `config.model`, `config.thinkingLevel`, `config.planningStrategy`, and
-  `config.developmentStrategy` (and honoring `"conversation_default"`
+  `config.model`, `config.thinkingLevel`, `config.planningStrategy`,
+  `config.developmentStrategy`, and `config.ambiguityStrategy` (and honoring
+  `"conversation_default"`
   (`<Use Conversation default>`) by inheriting the active conversation's model
   family / thinking tier, with `Gemini Carbon` falling back from `(XHigh)` to
   `(High)`). Pass the resolved `Model` (or omit `Model` when both resolve to
-  `"conversation_default"`) on every `invoke_subagent` call, and strictly
+  `"conversation_default"`), the resolved `effectiveAmbiguityStrategy`
+  (`ask_user` vs `best_judgment`), and any already-logged `story.decisionsMade`
+  down to every handling subagent on `invoke_subagent` calls, and strictly
   follow the `sprintforge-execute` multi-agent pipeline in order according to
   the resolved strategies, waiting for each agent to finish before proceeding:
+  - **Ambiguity Strategy (`effectiveAmbiguityStrategy`):**
+    - `ask_user` (default for new Repos): Whenever a handling agent pauses with
+      `AMBIGUITIES_NEEDING_USER_INPUT`, **suspend** processing of the User Story
+      (without counting against `maxReviewIterations` and without triggering
+      `plan_verify_once` or `develop_build_verify_once` cancellation), invoke
+      `ask_question` to present clickable UI options and wait for the end
+      user's response, treat that response as the final decision, log it via
+      `add_story_decision` (`source: "joint"`) + `open_board`, and send the
+      decision back to the paused agent via `send_message` to resume.
+    - `best_judgment`: Agents resolve ambiguities autonomously using best
+      judgment without pausing to ask the end user and report every unilateral
+      decision in `DECISIONS_MADE`.
+    - In **both modes**, append all newly made jointly made or unilateral
+      decisions reported in `DECISIONS_MADE` (skipping any already logged during
+      the `ask_question` loop or earlier stages) to the story's read-only
+      **Decisions Made** list via `add_story_decision` (or
+      `record_execution_run` `decisions`) and call `open_board`.
   1. Create a new Git feature branch named for the User Story (`prepare_story_git`).
   2. **Planning Strategy (`effectivePlanningStrategy`):**
      - `plan_verify_iterative` (default): **Planner Agent** (`story-planner`)

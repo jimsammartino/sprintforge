@@ -10,16 +10,21 @@ import {
   formatThinkingLabel,
 } from '../../../src/models';
 import {
+  DEFAULT_REPO_AMBIGUITY_STRATEGY,
   DEFAULT_REPO_DEVELOPMENT_STRATEGY,
   DEFAULT_REPO_PLANNING_STRATEGY,
+  REPO_AMBIGUITY_STRATEGY_OPTIONS,
   REPO_DEVELOPMENT_STRATEGY_OPTIONS,
   REPO_PLANNING_STRATEGY_OPTIONS,
+  STORY_AMBIGUITY_STRATEGY_OPTIONS,
   STORY_DEVELOPMENT_STRATEGY_OPTIONS,
   STORY_PLANNING_STRATEGY_OPTIONS,
+  formatAmbiguityStrategyLabel,
   formatDevelopmentStrategyLabel,
   formatPlanningStrategyLabel,
 } from '../../../src/strategies';
 import type {
+  AmbiguityStrategy,
   DevelopmentStrategy,
   Epic,
   EpicStatus,
@@ -32,6 +37,7 @@ import type {
   RepoThinkingLevel,
   Sprint,
   Story,
+  StoryAmbiguityStrategy,
   StoryDevelopmentStrategy,
   StoryModelSetting,
   StoryPlanningStrategy,
@@ -56,6 +62,7 @@ export const ManageReposModal: React.FC<{
     thinkingLevel: RepoThinkingLevel;
     planningStrategy: PlanningStrategy;
     developmentStrategy: DevelopmentStrategy;
+    ambiguityStrategy: AmbiguityStrategy;
     buildCommand: string;
     testCommand: string;
     deployCommand: string;
@@ -69,6 +76,7 @@ export const ManageReposModal: React.FC<{
     thinkingLevel?: RepoThinkingLevel;
     planningStrategy?: PlanningStrategy;
     developmentStrategy?: DevelopmentStrategy;
+    ambiguityStrategy?: AmbiguityStrategy;
   }) => Promise<boolean>;
   onRemoveRepo: (workspacePath: string) => Promise<boolean>;
   onOpenSettings: (workspacePath: string) => Promise<void>;
@@ -98,6 +106,9 @@ export const ManageReposModal: React.FC<{
   const [addDevelopmentStrategy, setAddDevelopmentStrategy] = useState<DevelopmentStrategy>(
     DEFAULT_REPO_DEVELOPMENT_STRATEGY
   );
+  const [addAmbiguityStrategy, setAddAmbiguityStrategy] = useState<AmbiguityStrategy>(
+    DEFAULT_REPO_AMBIGUITY_STRATEGY
+  );
   const [addBuildCommand, setAddBuildCommand] = useState('');
   const [addTestCommand, setAddTestCommand] = useState('');
   const [addDeployCommand, setAddDeployCommand] = useState('');
@@ -113,6 +124,9 @@ export const ManageReposModal: React.FC<{
   const [editDevelopmentStrategy, setEditDevelopmentStrategy] = useState<DevelopmentStrategy>(
     DEFAULT_REPO_DEVELOPMENT_STRATEGY
   );
+  const [editAmbiguityStrategy, setEditAmbiguityStrategy] = useState<AmbiguityStrategy>(
+    DEFAULT_REPO_AMBIGUITY_STRATEGY
+  );
 
   const isSamePath = (a?: string, b?: string) =>
     Boolean(a && b && a.toLowerCase() === b.toLowerCase());
@@ -127,6 +141,7 @@ export const ManageReposModal: React.FC<{
     setAddThinkingLevel('conversation_default');
     setAddPlanningStrategy(DEFAULT_REPO_PLANNING_STRATEGY);
     setAddDevelopmentStrategy(DEFAULT_REPO_DEVELOPMENT_STRATEGY);
+    setAddAmbiguityStrategy(DEFAULT_REPO_AMBIGUITY_STRATEGY);
     setAddBuildCommand('');
     setAddTestCommand('');
     setAddDeployCommand('');
@@ -143,6 +158,7 @@ export const ManageReposModal: React.FC<{
     setEditThinkingLevel(repo.thinkingLevel ?? 'conversation_default');
     setEditPlanningStrategy(repo.planningStrategy ?? DEFAULT_REPO_PLANNING_STRATEGY);
     setEditDevelopmentStrategy(repo.developmentStrategy ?? DEFAULT_REPO_DEVELOPMENT_STRATEGY);
+    setEditAmbiguityStrategy(repo.ambiguityStrategy ?? DEFAULT_REPO_AMBIGUITY_STRATEGY);
     setMode('edit');
   };
 
@@ -384,6 +400,20 @@ export const ManageReposModal: React.FC<{
                 </select>
               </div>
               <div className="sf-field">
+                <label className="sf-label">Ambiguity Strategy</label>
+                <select
+                  className="sf-select"
+                  value={addAmbiguityStrategy}
+                  onChange={(e) => setAddAmbiguityStrategy(e.target.value as AmbiguityStrategy)}
+                >
+                  {REPO_AMBIGUITY_STRATEGY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sf-field">
                 <label className="sf-label">Default Build Command (optional)</label>
                 <input
                   className="sf-input"
@@ -434,6 +464,7 @@ export const ManageReposModal: React.FC<{
                       thinkingLevel: addThinkingLevel,
                       planningStrategy: addPlanningStrategy,
                       developmentStrategy: addDevelopmentStrategy,
+                      ambiguityStrategy: addAmbiguityStrategy,
                       buildCommand: addBuildCommand.trim(),
                       testCommand: addTestCommand.trim(),
                       deployCommand: addDeployCommand.trim(),
@@ -551,9 +582,24 @@ export const ManageReposModal: React.FC<{
                     </option>
                   ))}
                 </select>
+              </div>
+              <div className="sf-field">
+                <label className="sf-label">Ambiguity Strategy</label>
+                <select
+                  className="sf-select"
+                  disabled={!editingRepo.initialized && !editInitIfMissing}
+                  value={editAmbiguityStrategy}
+                  onChange={(e) => setEditAmbiguityStrategy(e.target.value as AmbiguityStrategy)}
+                >
+                  {REPO_AMBIGUITY_STRATEGY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
                 {!editingRepo.initialized && !editInitIfMissing && (
                   <div className="sf-field-hint">
-                    Enable .backlog/ initialization above to persist Repo-wide Model, Thinking Level, Planning Strategy, and Development Strategy settings.
+                    Enable .backlog/ initialization above to persist Repo-wide Model, Thinking Level, Planning Strategy, Development Strategy, and Ambiguity Strategy settings.
                   </div>
                 )}
               </div>
@@ -594,6 +640,7 @@ export const ManageReposModal: React.FC<{
                             thinkingLevel: editThinkingLevel,
                             planningStrategy: editPlanningStrategy,
                             developmentStrategy: editDevelopmentStrategy,
+                            ambiguityStrategy: editAmbiguityStrategy,
                           }
                         : {}),
                     });
@@ -625,6 +672,7 @@ export const WorkspaceModal: React.FC<{
     thinkingLevel: RepoThinkingLevel;
     planningStrategy: PlanningStrategy;
     developmentStrategy: DevelopmentStrategy;
+    ambiguityStrategy: AmbiguityStrategy;
     buildCommand: string;
     testCommand: string;
   }) => Promise<void>;
@@ -637,6 +685,9 @@ export const WorkspaceModal: React.FC<{
   const [planningStrategy, setPlanningStrategy] = useState<PlanningStrategy>(DEFAULT_REPO_PLANNING_STRATEGY);
   const [developmentStrategy, setDevelopmentStrategy] = useState<DevelopmentStrategy>(
     DEFAULT_REPO_DEVELOPMENT_STRATEGY
+  );
+  const [ambiguityStrategy, setAmbiguityStrategy] = useState<AmbiguityStrategy>(
+    DEFAULT_REPO_AMBIGUITY_STRATEGY
   );
   const [buildCommand, setBuildCommand] = useState('');
   const [testCommand, setTestCommand] = useState('');
@@ -738,6 +789,20 @@ export const WorkspaceModal: React.FC<{
             </select>
           </div>
           <div className="sf-field">
+            <label className="sf-label">Ambiguity Strategy</label>
+            <select
+              className="sf-select"
+              value={ambiguityStrategy}
+              onChange={(e) => setAmbiguityStrategy(e.target.value as AmbiguityStrategy)}
+            >
+              {REPO_AMBIGUITY_STRATEGY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sf-field">
             <label className="sf-label">Default Build Command (optional)</label>
             <input
               className="sf-input"
@@ -774,6 +839,7 @@ export const WorkspaceModal: React.FC<{
                   thinkingLevel,
                   planningStrategy,
                   developmentStrategy,
+                  ambiguityStrategy,
                   buildCommand: buildCommand.trim(),
                   testCommand: testCommand.trim(),
                 })
@@ -799,6 +865,7 @@ export const SettingsModal: React.FC<{
     thinkingLevel: RepoThinkingLevel;
     planningStrategy: PlanningStrategy;
     developmentStrategy: DevelopmentStrategy;
+    ambiguityStrategy: AmbiguityStrategy;
     buildCommand: string;
     testCommand: string;
     deployCommand: string;
@@ -820,6 +887,9 @@ export const SettingsModal: React.FC<{
   );
   const [developmentStrategy, setDevelopmentStrategy] = useState<DevelopmentStrategy>(
     config.developmentStrategy ?? DEFAULT_REPO_DEVELOPMENT_STRATEGY
+  );
+  const [ambiguityStrategy, setAmbiguityStrategy] = useState<AmbiguityStrategy>(
+    config.ambiguityStrategy ?? DEFAULT_REPO_AMBIGUITY_STRATEGY
   );
   const [buildCommand, setBuildCommand] = useState(config.buildCommand);
   const [testCommand, setTestCommand] = useState(config.testCommand);
@@ -925,6 +995,20 @@ export const SettingsModal: React.FC<{
             </select>
           </div>
           <div className="sf-field">
+            <label className="sf-label">Ambiguity Strategy</label>
+            <select
+              className="sf-select"
+              value={ambiguityStrategy}
+              onChange={(e) => setAmbiguityStrategy(e.target.value as AmbiguityStrategy)}
+            >
+              {REPO_AMBIGUITY_STRATEGY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sf-field">
             <label className="sf-label">Build Command (Build Agent)</label>
             <input
               className="sf-input"
@@ -1011,6 +1095,7 @@ export const SettingsModal: React.FC<{
                   thinkingLevel,
                   planningStrategy,
                   developmentStrategy,
+                  ambiguityStrategy,
                   buildCommand: buildCommand.trim(),
                   testCommand: testCommand.trim(),
                   deployCommand: deployCommand.trim(),
@@ -1232,6 +1317,7 @@ export const CreateStoryModal: React.FC<{
     thinkingLevel: StoryThinkingLevel;
     planningStrategy: StoryPlanningStrategy;
     developmentStrategy: StoryDevelopmentStrategy;
+    ambiguityStrategy: StoryAmbiguityStrategy;
     dependsOn?: string[];
     acceptanceCriteria: string[];
   }) => Promise<void>;
@@ -1246,6 +1332,7 @@ export const CreateStoryModal: React.FC<{
   const [thinkingLevel, setThinkingLevel] = useState<StoryThinkingLevel>('repo_default');
   const [planningStrategy, setPlanningStrategy] = useState<StoryPlanningStrategy>('repo_default');
   const [developmentStrategy, setDevelopmentStrategy] = useState<StoryDevelopmentStrategy>('repo_default');
+  const [ambiguityStrategy, setAmbiguityStrategy] = useState<StoryAmbiguityStrategy>('repo_default');
   const [criteriaText, setCriteriaText] = useState('');
   const [dependsOn, setDependsOn] = useState<string[]>([]);
 
@@ -1384,6 +1471,25 @@ export const CreateStoryModal: React.FC<{
             )}
           </div>
           <div className="sf-field">
+            <label className="sf-label">Ambiguity Strategy</label>
+            <select
+              className="sf-select"
+              value={ambiguityStrategy}
+              onChange={(e) => setAmbiguityStrategy(e.target.value as StoryAmbiguityStrategy)}
+            >
+              {STORY_AMBIGUITY_STRATEGY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {ambiguityStrategy === 'repo_default' && repoConfig && (
+              <div className="sf-field-hint">
+                Repo default: {formatAmbiguityStrategyLabel(repoConfig.ambiguityStrategy)}
+              </div>
+            )}
+          </div>
+          <div className="sf-field">
             <label className="sf-label">Description</label>
             <textarea
               className="sf-textarea"
@@ -1431,6 +1537,7 @@ export const CreateStoryModal: React.FC<{
                   thinkingLevel,
                   planningStrategy,
                   developmentStrategy,
+                  ambiguityStrategy,
                   dependsOn: dependsOn.length > 0 ? dependsOn : undefined,
                   acceptanceCriteria: criteriaText
                     .split(/\r?\n/)

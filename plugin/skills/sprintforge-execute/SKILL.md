@@ -69,6 +69,32 @@ defaults `config.planningStrategy` and `config.developmentStrategy` (or read
 | `develop_build_verify_once` | `Develop, Build and Verify (cancel if verification fails)` | Run Developer Agent → run Code Verifier **once** (if `VERDICT: ISSUES_FOUND`, record failed `verify_code` run, mark `status: "blocked"`, `pipelineStage: "failed"`, clear `blockerReason`, call `open_board`, and **cancel/stop immediately** without looping) → run Build Agent **once** (if `VERDICT: ISSUES_FOUND`, record failed `build` run, mark `status: "blocked"`, `pipelineStage: "failed"`, clear `blockerReason`, call `open_board`, and **cancel/stop immediately** without looping). |
 | `develop_build_only` | `Develop and Build only` | Run Developer Agent (`nextPipelineStage: "building"`) → **skip Code Verification completely** → run Build Agent iteratively (loop build failures back to Developer up to `maxReviewIterations`, without invoking Code Verifier) until `VERDICT: PASSED`. |
 
+### Ambiguity Strategy & Decisions Made Protocol (Mandatory)
+
+Read `story.ambiguityStrategy` alongside Repo default `config.ambiguityStrategy`
+(or read `effectivePipelineStrategies.effectiveAmbiguityStrategy` /
+`askUserOnAmbiguity` directly from `get_next_queued_story`):
+
+1. **Resolve `<Use Repo default>` (`"repo_default"`):**
+   - If `story.ambiguityStrategy === "repo_default"` (or absent), use `config.ambiguityStrategy` (defaults to `"ask_user"`).
+2. **Ambiguity Strategy Behavior (`effectiveAmbiguityStrategy`):**
+
+| Value | UI Label | Required Behavior Across Stages 2–3 |
+| :--- | :--- | :--- |
+| `ask_user` | `[Suggested] Ask me if you have any questions` | Pass `Ambiguity Strategy: ask_user` (plus any already-logged `story.decisionsMade`) down to every handling subagent (`story-planner`, `story-developer`, `story-verifier`). Whenever an agent encounters a genuine ambiguity, it pauses (without finalizing the plan, implementing the ambiguous area, or emitting a `VERDICT:` block) and returns `AMBIGUITIES_NEEDING_USER_INPUT` with the question and 2+ clickable options (best option first prefixed with `(Recommended)`). The orchestrator **suspends** processing of the User Story and runs the **Suspend-Prompt-Log-Resume Loop** below. |
+| `best_judgment` | `Use your best judgment` | Pass `Ambiguity Strategy: best_judgment` (plus any already-logged `story.decisionsMade`) down to every handling subagent (`story-planner`, `story-developer`, `story-verifier`). Agents resolve ambiguities autonomously using best judgment without pausing to ask the end user, and report every unilateral decision in their final `DECISIONS_MADE` section (`source: unilateral`). |
+
+3. **Suspend-Prompt-Log-Resume Loop (when `effectiveAmbiguityStrategy === "ask_user"`):**
+   1. When a subagent pauses and returns `AMBIGUITIES_NEEDING_USER_INPUT` (containing each question and 2+ clickable options with `(Recommended)` first), **suspend processing of the User Story** immediately.
+      - **Important:** Pausing on `AMBIGUITIES_NEEDING_USER_INPUT` is **NOT** a verification failure — it MUST **NOT** increment or count against `maxReviewIterations` and MUST **NOT** trigger `plan_verify_once` or `develop_build_verify_once` cancellation.
+   2. Call the **`ask_question`** UI options prompt tool to present the clarifying question and clickable option buttons to the end user, and wait until a response is received from the end user.
+   3. Treat the end user's response as the **final decision** on that ambiguity.
+   4. Log the decision immediately via `add_story_decision` (`storyId`, `source: "joint"`, `question`, `decision`, `actor`, `stage`, `rationale`) and call `open_board` so the read-only **Decisions Made** section on the User Story updates right away.
+   5. Send the end user's final decision back to the paused subagent via `send_message` (using its `conversationId`) so it resumes and completes its stage.
+4. **Decision Logging Rule (Both Modes):**
+   - Whenever any subagent finishes a stage and returns a `DECISIONS_MADE` section listing jointly made (`joint`) or unilateral (`unilateral`) decisions, append every newly made decision to the User Story's **Decisions Made** list via `add_story_decision` (or via `record_execution_run`'s `decisions` array), **skipping decisions already recorded during the `ask_question` suspend-resume step or earlier stages** (note: `add_story_decision` and `record_execution_run` also deduplicate idempotently on normalized `(question, decision)`), then call `open_board`.
+   - Always pass any previously logged `story.decisionsMade` down to subsequent stages so later agents adhere to finalized decisions instead of re-asking or contradicting them.
+
 ### Dependency Gate (Mandatory)
 
 A User Story **cannot be processed** unless every story listed in
@@ -91,7 +117,7 @@ A User Story **cannot be processed** unless every story listed in
 
 1. Verify all `story.dependsOn` prerequisites have `status: "done"` and claim the story:
    - Queue mode: call `get_next_queued_story` with `claim: true` (automatically skipping stories with unmet dependencies; inspect `effectiveModelConfig`, `effectivePipelineStrategies`, and any `blockedByDependencies` / `skippedBlockedStories`).
-   - Single story mode: call `get_board_state`, confirm every story in `story.dependsOn` has `status: "done"` (stop and report unmet dependencies if not), resolve effective model/thinking and planning/development strategies, then call `update_story` setting
+   - Single story mode: call `get_board_state`, confirm every story in `story.dependsOn` has `status: "done"` (stop and report unmet dependencies if not), resolve effective model/thinking and planning/development/ambiguity strategies (alongside any prior `story.decisionsMade`), then call `update_story` setting
      `status: "in_progress"` and `pipelineStage: "git_branch"`.
 2. Call `prepare_story_git` with `requireFeatureBranch: true` so a new Git
    feature branch named for the User Story (`story/<id>-<slug>`) is created
@@ -120,8 +146,13 @@ Otherwise (`plan_only`, `plan_verify_once`, or `plan_verify_iterative`):
    - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt containing the story ID, title, description, acceptance criteria,
      **all attached User Story artifacts** (IDs, names, kinds, and file paths),
+     the resolved **`effectiveAmbiguityStrategy`** (`ask_user` vs
+     `best_judgment`), any already-logged **`story.decisionsMade`**,
      working directory, and feature branch name.
-   Wait for the Planner Agent to finish.
+   Wait for the Planner Agent to finish (handling any
+   `AMBIGUITIES_NEEDING_USER_INPUT` pause via the Suspend-Prompt-Log-Resume Loop
+   under `ask_user`, and logging any newly reported `DECISIONS_MADE` entries via
+   `add_story_decision` or `record_execution_run` `decisions` + `open_board`).
 3. Save the plan via `save_story_plan` (writes `.backlog/plans/<id>-plan.md`
    and defaults `pipelineStage` to `"verifying_plan"` when Plan Verification is
    enabled or `"developing"` for `plan_only`) and log the run via
@@ -133,14 +164,20 @@ Otherwise (`plan_only`, `plan_verify_once`, or `plan_verify_iterative`):
    - `Role: "Plan Verifier Agent"`
    - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt instructing **Mode 1: Plan Review**, passing the story, **all
-     attached User Story artifacts**, plan file path (and contents), and
+     attached User Story artifacts**, the resolved
+     **`effectiveAmbiguityStrategy`**, any already-logged
+     **`story.decisionsMade`**, plan file path (and contents), and
      repository directory, requiring it to document any:
      1. potential violations of the architecture, coding standards, or other
         markdown documentation;
      2. potential oversights or code issues that could be introduced by the
         plan;
      3. misinterpretation of the User Story and its goals.
-   Wait for the Verifier Agent to finish.
+   Wait for the Verifier Agent to finish (if it pauses with
+   `AMBIGUITIES_NEEDING_USER_INPUT` under `ask_user` without a `VERDICT:`, run
+   the Suspend-Prompt-Log-Resume Loop without counting against
+   `maxReviewIterations` or triggering `plan_verify_once` cancellation; once
+   complete, log any newly reported `DECISIONS_MADE` entries).
 6. Record the review via `record_execution_run` (`kind: "verify_plan"`,
    `actor: "story-verifier"`, `iteration`, `issues`, `status: "passed"|"failed"`).
 7. **Branch on Plan Verification Verdict:**
@@ -166,6 +203,8 @@ Otherwise (`plan_only`, `plan_verify_once`, or `plan_verify_iterative`):
    - `Role: "Developer Agent"`
    - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt containing the User Story, **all attached User Story artifacts**,
+     the resolved **`effectiveAmbiguityStrategy`** (`ask_user` vs
+     `best_judgment`), any already-logged **`story.decisionsMade`**,
      the exact working directory (`worktreePath` or `workspacePath`), the
      feature branch name, and the execution-plan context matching
      `effectivePlanningStrategy`:
@@ -177,7 +216,10 @@ Otherwise (`plan_only`, `plan_verify_once`, or `plan_verify_iterative`):
        execution plan file exists) and instruct the Developer Agent to
        implement directly from the User Story description, acceptance criteria,
        attached artifacts, and repository documentation.
-   Wait for the Developer Agent to finish.
+   Wait for the Developer Agent to finish (handling any
+   `AMBIGUITIES_NEEDING_USER_INPUT` pause via the Suspend-Prompt-Log-Resume Loop
+   under `ask_user`, and logging any newly reported `DECISIONS_MADE` entries via
+   `add_story_decision` or `record_execution_run` `decisions` + `open_board`).
 3. Record the run via `record_execution_run` (`kind: "implement"`,
    `actor: "story-developer"`, `nextStoryStatus: "validating"`, and
    `nextPipelineStage: "building"` if `effectiveDevelopmentStrategy === "develop_build_only"`
@@ -189,7 +231,9 @@ Otherwise (`plan_only`, `plan_verify_once`, or `plan_verify_iterative`):
    - `Role: "Code Verifier Agent"`
    - `Model`: resolved per **Gemini Model & Thinking Level Selection** above (omit when both resolve to `conversation_default`)
    - Prompt instructing **Mode 2: Code Review**, passing the story,
-     acceptance criteria, **all attached User Story artifacts**, execution plan
+     acceptance criteria, **all attached User Story artifacts**, the resolved
+     **`effectiveAmbiguityStrategy`**, any already-logged
+     **`story.decisionsMade`**, execution plan
      status/file (verified plan, unverified `plan_only` plan, or explicit
      `no_planning` notice), base branch, feature branch, and working directory,
      requiring it to document any:
@@ -199,7 +243,11 @@ Otherwise (`plan_only`, `plan_verify_once`, or `plan_verify_iterative`):
      3. inconsistencies with what the User Story actually asked to be
         delivered;
      4. changes beyond the scope of what the User Story called for.
-   Wait for the Verifier Agent to finish.
+   Wait for the Verifier Agent to finish (if it pauses with
+   `AMBIGUITIES_NEEDING_USER_INPUT` under `ask_user` without a `VERDICT:`, run
+   the Suspend-Prompt-Log-Resume Loop without counting against
+   `maxReviewIterations` or triggering `develop_build_verify_once` cancellation;
+   once complete, log any newly reported `DECISIONS_MADE` entries).
 6. Record the code review via `record_execution_run` (`kind: "verify_code"`,
    `actor: "story-verifier"`, `iteration`, `issues`, `criterionVerdicts`,
    `status: "passed"|"failed"`).

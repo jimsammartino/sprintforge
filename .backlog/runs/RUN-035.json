@@ -1,0 +1,16 @@
+{
+  "id": "RUN-035",
+  "storyId": "STORY-005",
+  "kind": "plan",
+  "status": "passed",
+  "actor": "story-planner",
+  "iteration": 2,
+  "executionMode": "current_chat",
+  "conversationId": "b1d9e30e-dfee-4901-8527-0c5ba7adfd80",
+  "gitBranch": "story/story-005-ambiguity-strategy-option",
+  "summary": "Planner Agent produced Revised Execution Plan (Iteration 2) addressing all 3 Plan Verifier issues (idempotent deduplication, pause protocol vs VERDICT & single-pass strategies, pre-validation atomicity & null-safe parsing & tool description sync).",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T22:12:31.947Z",
+  "finishedAt": "2026-12-31T22:12:31.947Z"
+}
