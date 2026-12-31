@@ -69,7 +69,11 @@ main orchestrator to persist sequentially via `create_story`.
    - `priority`: `low` | `medium` | `high` | `critical`
    - `points` (optional): relative complexity estimate
    - `labels`: concise lowercase tags
-   - `dependsOn`: array of prior story titles or existing story IDs it builds on
+   - `dependsOn`: array of existing `.backlog/` story IDs (e.g., `"STORY-003"`)
+     and/or strictly earlier generated stories referenced by `"order:<N>"`
+     (e.g., `"order:1"`) or exact prior story `title` — so the orchestrator can
+     unambiguously map them to newly created `STORY-xxx` IDs and pass
+     `dependsOn` into `create_story`
    - `description`: structured Markdown with explicit **Context**, **In Scope**,
      **Out of Scope**, and **Dependencies** sections
    - `acceptanceCriteria`: array of **objective, testable** criteria verifiable
@@ -88,8 +92,10 @@ main orchestrator to persist sequentially via `create_story`.
      `.backlog/` stories and zero conflicting scope overlap between proposed
      stories.
   3. **Strict Dependency Order:** Every story depends only on existing code or
-     strictly earlier stories in the ordered list (no forward references or
-     ordering gaps).
+     strictly earlier stories in the ordered list (`order < current.order`),
+     and every `dependsOn` reference resolves cleanly to an existing
+     `STORY-xxx` ID or strictly earlier generated story with zero circular or
+     forward dependencies.
   4. **Story Quality & Sizing:** Every story is right-sized, states clear
      In-Scope / Out-of-Scope boundaries, and defines objective, testable
      Acceptance Criteria.
@@ -122,6 +128,20 @@ Always return the following four sections in order:
     "labels": ["backend", "storage"],
     "dependsOn": [],
     "description": "### Context\n...\n\n### In Scope\n- ...\n\n### Out of Scope\n- ...\n\n### Dependencies\n- None",
+    "acceptanceCriteria": [
+      "Objective, testable criterion 1",
+      "Objective, testable criterion 2"
+    ],
+    "validationCommands": []
+  },
+  {
+    "order": 2,
+    "title": "Example dependent UI workflow story",
+    "priority": "medium",
+    "points": 3,
+    "labels": ["ui", "workflow"],
+    "dependsOn": ["order:1"],
+    "description": "### Context\n...\n\n### In Scope\n- ...\n\n### Out of Scope\n- ...\n\n### Dependencies\n- Depends on order:1 (Example foundational story)",
     "acceptanceCriteria": [
       "Objective, testable criterion 1",
       "Objective, testable criterion 2"

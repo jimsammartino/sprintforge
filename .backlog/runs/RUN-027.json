@@ -1,0 +1,16 @@
+{
+  "id": "RUN-027",
+  "storyId": "STORY-004",
+  "kind": "plan",
+  "status": "passed",
+  "actor": "story-planner",
+  "iteration": 2,
+  "executionMode": "current_chat",
+  "conversationId": "6bd0416c-162e-4e3a-a938-01fb824d29dc",
+  "gitBranch": "story/story-004-allow-users-to-build-a-list-of-depends-on-",
+  "summary": "Revised STORY-004 execution plan incorporating all 6 Plan Verifier issues: union dependsOn gating & callTool persistent alert handling, ontoolresult alert reset, keyed StoryDrawer + Save & Open race fix + sibling confirm modal, root DependsOnSection outside-click ref, buildGenerateArtifactPrompt/buildValidateStoryPrompt AC-5 retrofit, and normalized hasUnsavedChanges checks.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T04:32:23.476Z",
+  "finishedAt": "2026-12-31T04:32:23.476Z"
+}

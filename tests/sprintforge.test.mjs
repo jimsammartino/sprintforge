@@ -1544,3 +1544,314 @@ test('SprintForge Epic artifacts & auto-generate dependency-ordered User Stories
     fs.rmSync(externalDir, { recursive: true, force: true });
   }
 });
+
+test('SprintForge Depends On & Depended On By User Stories (AC-1 through AC-5, cycle validation, gating, cleanup, UI & generative sync)', async () => {
+  assert.ok(fs.existsSync(serverBundle), 'Server bundle must exist');
+  assert.ok(fs.existsSync(uiBundle), 'UI single-file bundle must exist');
+
+  // 1. UI bundle assertions (AC-1 through AC-5)
+  const uiHtml = fs.readFileSync(uiBundle, 'utf8');
+  for (const snippet of [
+    'Depends On User Stories',
+    'Depended On By User Stories',
+    'Type part of a User Story name, description, or ID...',
+    'No matching User Stories found.',
+    'Save Changes',
+    'Discard & Open',
+    'Save & Open',
+    'Unmet Dependencies',
+    'Cannot process',
+    'Dismiss',
+    'dependsOn',
+    'capture the real',
+  ]) {
+    assert.ok(uiHtml.includes(snippet), `UI bundle should contain "${snippet}"`);
+  }
+
+  // 2. Plugin docs sync assertions (AC-5)
+  const generatorAgentMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'agents', 'epic-story-generator.md'),
+    'utf8'
+  );
+  for (const snippet of ['dependsOn', '"order:1"', 'STORY-xxx', 'create_story']) {
+    assert.ok(generatorAgentMd.includes(snippet), `epic-story-generator.md should include "${snippet}"`);
+  }
+
+  const planSkillMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'skills', 'sprintforge-plan', 'SKILL.md'),
+    'utf8'
+  );
+  for (const snippet of ['dependsOn', 'STORY-xxx', 'create_story', 'update_story', '"order:<N>"']) {
+    assert.ok(planSkillMd.includes(snippet), `sprintforge-plan/SKILL.md should include "${snippet}"`);
+  }
+
+  const executeSkillMd = fs.readFileSync(
+    path.join(rootDir, 'plugin', 'skills', 'sprintforge-execute', 'SKILL.md'),
+    'utf8'
+  );
+  for (const snippet of [
+    'Dependency Gate',
+    'story.dependsOn',
+    'status: "done"',
+    'prepare_story_git',
+    'get_next_queued_story',
+    'blockedByDependencies',
+  ]) {
+    assert.ok(executeSkillMd.includes(snippet), `sprintforge-execute/SKILL.md should include "${snippet}"`);
+  }
+
+  const rulesMd = fs.readFileSync(path.join(rootDir, 'plugin', 'rules', 'AGENTS.md'), 'utf8');
+  for (const snippet of ['dependsOn', 'story.dependsOn', 'status: "done"', 'STORY-xxx']) {
+    assert.ok(rulesMd.includes(snippet), `plugin/rules/AGENTS.md should include "${snippet}"`);
+  }
+
+  // 3. MCP Server E2E tests (Temp Git Repo)
+  const dataDir = makeTempDir('sf-deps-data-');
+  const { repoDir, remoteDir } = initTempGitRepoWithRemote();
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverBundle, '--data-dir', dataDir, '--html', uiBundle],
+  });
+  const client = new Client({ name: 'sprintforge-deps-test', version: '0.2.0' });
+
+  try {
+    await client.connect(transport);
+
+    await client.callTool({
+      name: 'init_or_select_workspace',
+      arguments: {
+        workspacePath: repoDir,
+        projectName: 'DepsTestProj',
+        gitStrategy: 'feature_branch',
+        defaultBaseBranch: 'main',
+      },
+    });
+
+    // CRUD & Frontmatter Persistence (AC-1, AC-2)
+    const s1Res = await client.callTool({
+      name: 'create_story',
+      arguments: {
+        title: 'Foundational Schema Story',
+        description: 'Defines core schema tables.',
+        status: 'ready',
+      },
+    });
+    assert.ok(!s1Res.isError);
+    assert.equal(s1Res.structuredContent.story.id, 'STORY-001');
+    assert.deepEqual(s1Res.structuredContent.story.dependsOn, []);
+
+    const s1Disk = fs.readFileSync(path.join(repoDir, '.backlog', 'stories', 'STORY-001.md'), 'utf8');
+    assert.ok(!s1Disk.includes('dependsOn:'), 'Empty dependsOn should be omitted from frontmatter');
+
+    // Create STORY-002 with duplicate/whitespace dependsOn -> normalized to ['STORY-001']
+    const s2Res = await client.callTool({
+      name: 'create_story',
+      arguments: {
+        title: 'API Layer Story',
+        description: 'Builds endpoints on top of schema.',
+        status: 'ready',
+        dependsOn: ['  STORY-001 ', 'STORY-001'],
+      },
+    });
+    assert.ok(!s2Res.isError);
+    assert.equal(s2Res.structuredContent.story.id, 'STORY-002');
+    assert.deepEqual(s2Res.structuredContent.story.dependsOn, ['STORY-001']);
+
+    const s2Disk = fs.readFileSync(path.join(repoDir, '.backlog', 'stories', 'STORY-002.md'), 'utf8');
+    assert.ok(s2Disk.includes('dependsOn:'), 'Non-empty dependsOn should be persisted in YAML frontmatter');
+    assert.ok(s2Disk.includes('STORY-001'));
+
+    const boardCheck = (await client.callTool({ name: 'get_board_state', arguments: {} })).structuredContent.board;
+    const s2FromBoard = boardCheck.stories.find((s) => s.id === 'STORY-002');
+    assert.deepEqual(s2FromBoard.dependsOn, ['STORY-001']);
+
+    // Create independent STORY-003
+    const s3Res = await client.callTool({
+      name: 'create_story',
+      arguments: {
+        title: 'Independent Logging Story',
+        description: 'Standalone logging utility.',
+        status: 'ready',
+      },
+    });
+    assert.ok(!s3Res.isError);
+    assert.equal(s3Res.structuredContent.story.id, 'STORY-003');
+    assert.deepEqual(s3Res.structuredContent.story.dependsOn, []);
+
+    // Omitting dependsOn in update_story preserves existing dependsOn
+    const s2TitleUpdate = await client.callTool({
+      name: 'update_story',
+      arguments: { id: 'STORY-002', title: 'API Layer Story (Refined)' },
+    });
+    assert.ok(!s2TitleUpdate.isError);
+    assert.deepEqual(s2TitleUpdate.structuredContent.story.dependsOn, ['STORY-001']);
+
+    // Adding & removing dependsOn via update_story
+    const s2AddDep = await client.callTool({
+      name: 'update_story',
+      arguments: { id: 'STORY-002', dependsOn: ['STORY-001', 'STORY-003'] },
+    });
+    assert.ok(!s2AddDep.isError);
+    assert.deepEqual(s2AddDep.structuredContent.story.dependsOn, ['STORY-001', 'STORY-003']);
+
+    const s2RemoveDep = await client.callTool({
+      name: 'update_story',
+      arguments: { id: 'STORY-002', dependsOn: ['STORY-001'] },
+    });
+    assert.ok(!s2RemoveDep.isError);
+    assert.deepEqual(s2RemoveDep.structuredContent.story.dependsOn, ['STORY-001']);
+
+    // Legacy backwards compatibility: STORY-099.md without dependsOn loads with dependsOn: []
+    const legacyStoryMd = [
+      '---',
+      'id: STORY-099',
+      'title: Legacy Story Without DependsOn',
+      'status: draft',
+      'priority: low',
+      'labels: []',
+      'acceptanceCriteria: []',
+      'validationCommands: []',
+      'createdAt: 2025-01-01T00:00:00.000Z',
+      'updatedAt: 2025-01-01T00:00:00.000Z',
+      '---',
+      '',
+      'Legacy story description.',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(repoDir, '.backlog', 'stories', 'STORY-099.md'), legacyStoryMd, 'utf8');
+    const legacyBoard = (await client.callTool({ name: 'get_board_state', arguments: {} })).structuredContent.board;
+    const legacyStory = legacyBoard.stories.find((s) => s.id === 'STORY-099');
+    assert.ok(legacyStory, 'Legacy STORY-099 should load cleanly');
+    assert.deepEqual(legacyStory.dependsOn, []);
+
+    // Validation & Cycle Prevention
+    const selfDepErr = await client.callTool({
+      name: 'update_story',
+      arguments: { id: 'STORY-001', dependsOn: ['STORY-001'] },
+    });
+    assert.equal(selfDepErr.isError, true, 'Self-dependency must be rejected');
+
+    // Unknown dependency ID must be rejected WITHOUT burning next story ID (STORY-004)
+    const unknownDepErr = await client.callTool({
+      name: 'create_story',
+      arguments: { title: 'Invalid Dep Story', dependsOn: ['STORY-999'] },
+    });
+    assert.equal(unknownDepErr.isError, true, 'Unknown dependency ID must be rejected');
+
+    const s4Res = await client.callTool({
+      name: 'create_story',
+      arguments: { title: 'UI Consumer Story', status: 'ready', dependsOn: ['STORY-002'] },
+    });
+    assert.ok(!s4Res.isError);
+    assert.equal(
+      s4Res.structuredContent.story.id,
+      'STORY-004',
+      'Failed create_story must not burn next story ID'
+    );
+
+    // Direct 2-node cycle rejected: STORY-002 -> STORY-001, so STORY-001 -> STORY-002 must fail
+    const directCycleErr = await client.callTool({
+      name: 'update_story',
+      arguments: { id: 'STORY-001', dependsOn: ['STORY-002'] },
+    });
+    assert.equal(directCycleErr.isError, true, 'Direct 2-node cycle must be rejected');
+
+    // Transitive 3-node cycle rejected: STORY-004 -> STORY-002 -> STORY-001, so STORY-001 -> STORY-004 must fail
+    const transitiveCycleErr = await client.callTool({
+      name: 'update_story',
+      arguments: { id: 'STORY-001', dependsOn: ['STORY-004'] },
+    });
+    assert.equal(transitiveCycleErr.isError, true, 'Transitive 3-node cycle must be rejected');
+
+    // Processing Gate (AC-4): prepare_story_git refuses when dependency STORY-001 is not done
+    const branchBefore = execFileSync('git', ['branch', '--show-current'], {
+      cwd: repoDir,
+      encoding: 'utf8',
+    }).trim();
+    const prepBlockedRes = await client.callTool({
+      name: 'prepare_story_git',
+      arguments: { storyId: 'STORY-002', requireFeatureBranch: true },
+    });
+    assert.equal(prepBlockedRes.isError, true, 'prepare_story_git must reject story with incomplete dependsOn');
+    assert.equal(prepBlockedRes.structuredContent.gitResult.ok, false);
+    assert.equal(prepBlockedRes.structuredContent.unmetDependencies.length, 1);
+    assert.equal(prepBlockedRes.structuredContent.unmetDependencies[0].id, 'STORY-001');
+    const branchAfter = execFileSync('git', ['branch', '--show-current'], {
+      cwd: repoDir,
+      encoding: 'utf8',
+    }).trim();
+    assert.equal(branchAfter, branchBefore, 'Git branch must not change when prepare_story_git is blocked');
+
+    // Queue gating: queue blocked STORY-002 ahead of independent STORY-003
+    await client.callTool({ name: 'queue_story', arguments: { storyId: 'STORY-002' } });
+    await client.callTool({ name: 'queue_story', arguments: { storyId: 'STORY-003' } });
+
+    const nextQueuedRes = await client.callTool({
+      name: 'get_next_queued_story',
+      arguments: { claim: true },
+    });
+    assert.ok(!nextQueuedRes.isError);
+    assert.equal(
+      nextQueuedRes.structuredContent.story.id,
+      'STORY-003',
+      'get_next_queued_story must skip blocked STORY-002 and claim runnable STORY-003'
+    );
+    assert.equal(nextQueuedRes.structuredContent.skippedBlockedStories.length, 1);
+    assert.equal(nextQueuedRes.structuredContent.skippedBlockedStories[0].storyId, 'STORY-002');
+
+    // Now ONLY blocked STORY-002 remains in queue -> get_next_queued_story returns story: null & leaves STORY-002 queued
+    const allBlockedRes = await client.callTool({
+      name: 'get_next_queued_story',
+      arguments: { claim: true },
+    });
+    assert.ok(!allBlockedRes.isError);
+    assert.equal(allBlockedRes.structuredContent.story, null);
+    assert.equal(allBlockedRes.structuredContent.blockedByDependencies.length, 1);
+    assert.equal(allBlockedRes.structuredContent.blockedByDependencies[0].storyId, 'STORY-002');
+    const s2StillQueued = allBlockedRes.structuredContent.board.stories.find((s) => s.id === 'STORY-002');
+    assert.equal(s2StillQueued.status, 'queued', 'Blocked story must remain queued (not claimed)');
+
+    // Mark STORY-001 done -> STORY-002 becomes runnable and prepare_story_git succeeds!
+    const doneS1 = await client.callTool({
+      name: 'update_story',
+      arguments: { id: 'STORY-001', status: 'done' },
+    });
+    assert.ok(!doneS1.isError);
+
+    const nextAfterDone = await client.callTool({
+      name: 'get_next_queued_story',
+      arguments: { claim: true },
+    });
+    assert.ok(!nextAfterDone.isError);
+    assert.equal(nextAfterDone.structuredContent.story.id, 'STORY-002');
+
+    const prepUnblocked = await client.callTool({
+      name: 'prepare_story_git',
+      arguments: { storyId: 'STORY-002', requireFeatureBranch: true },
+    });
+    assert.ok(!prepUnblocked.isError);
+    assert.equal(prepUnblocked.structuredContent.gitResult.ok, true);
+    assert.match(prepUnblocked.structuredContent.gitResult.branch, /^story\/story-002-/);
+
+    // Delete Cleanup: deleting STORY-002 automatically removes it from STORY-004's dependsOn
+    const delS2 = await client.callTool({
+      name: 'delete_story',
+      arguments: { id: 'STORY-002' },
+    });
+    assert.ok(!delS2.isError);
+    const s4AfterDelete = delS2.structuredContent.board.stories.find((s) => s.id === 'STORY-004');
+    assert.ok(s4AfterDelete);
+    assert.deepEqual(s4AfterDelete.dependsOn, []);
+    const s4DiskAfterDelete = fs.readFileSync(path.join(repoDir, '.backlog', 'stories', 'STORY-004.md'), 'utf8');
+    assert.ok(
+      !s4DiskAfterDelete.includes('dependsOn:'),
+      'Disk frontmatter should omit dependsOn once last dependency is removed via delete_story'
+    );
+  } finally {
+    await client.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(remoteDir, { recursive: true, force: true });
+  }
+});

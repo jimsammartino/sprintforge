@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'js-yaml';
+import {
+  canProcessStory,
+  detectDependencyCycle,
+  formatUnmetDependenciesMessage,
+  normalizeDependsOn,
+} from './dependencies.js';
 import { inspectGit } from './git.js';
 import {
   isRepoModelSetting,
@@ -52,6 +58,7 @@ import type {
   StoryPlanningStrategy,
   StoryStatus,
   StoryThinkingLevel,
+  UnmetDependency,
   ValidationCheckResult,
   WorkspaceEntry,
   WorkspaceRegistry,
@@ -1124,6 +1131,7 @@ export class BacklogStore {
         points: typeof data.points === 'number' ? data.points : undefined,
         queueOrder: typeof data.queueOrder === 'number' ? data.queueOrder : undefined,
         labels: Array.isArray(data.labels) ? data.labels.map(String) : [],
+        dependsOn: normalizeDependsOn(data.dependsOn),
         acceptanceCriteria,
         validationCommands: Array.isArray(data.validationCommands) ? data.validationCommands.map(String) : [],
         artifacts,
@@ -1207,6 +1215,70 @@ export class BacklogStore {
     return { planFilePath: candidate, content: fs.readFileSync(candidate, 'utf8') };
   }
 
+  private validateDependsOn(workspacePath: string, storyId: string, rawDependsOn?: string[]): string[] {
+    const dependsOn = normalizeDependsOn(rawDependsOn);
+    if (dependsOn.length === 0) return [];
+
+    const allStories = this.listStories(workspacePath);
+    const existingIds = new Set(allStories.map((s) => s.id));
+
+    if (dependsOn.includes(storyId)) {
+      throw new Error(`Story ${storyId} cannot depend on itself.`);
+    }
+    for (const depId of dependsOn) {
+      if (!existingIds.has(depId)) {
+        throw new Error(`Unknown Depends On story ID: ${depId}`);
+      }
+    }
+
+    const cycle = detectDependencyCycle(storyId, dependsOn, allStories);
+    if (cycle) {
+      throw new Error(`Circular dependency detected: ${cycle.join(' -> ')}`);
+    }
+
+    return dependsOn;
+  }
+
+  checkStoryDependencies(
+    workspacePath: string,
+    storyId: string
+  ): { story: Story; ok: boolean; unmet: UnmetDependency[]; message: string } {
+    const allStories = this.listStories(workspacePath);
+    const story = this.getStory(workspacePath, storyId);
+    const { ok, unmet } = canProcessStory(story, allStories);
+    return {
+      story,
+      ok,
+      unmet,
+      message: ok ? '' : formatUnmetDependenciesMessage(story, unmet),
+    };
+  }
+
+  getNextRunnableQueuedStory(
+    workspacePath: string,
+    sprintId?: string
+  ): {
+    story: Story | null;
+    skipped: Array<{ story: Story; unmet: UnmetDependency[] }>;
+    totalQueued: number;
+  } {
+    const allStories = this.listStories(workspacePath);
+    const queue = this.getQueue(workspacePath).filter((s) => (!sprintId ? true : s.sprintId === sprintId));
+    const skipped: Array<{ story: Story; unmet: UnmetDependency[] }> = [];
+    let runnableStory: Story | null = null;
+
+    for (const candidate of queue) {
+      const check = canProcessStory(candidate, allStories);
+      if (check.ok) {
+        runnableStory = candidate;
+        break;
+      }
+      skipped.push({ story: candidate, unmet: check.unmet });
+    }
+
+    return { story: runnableStory, skipped, totalQueued: queue.length };
+  }
+
   createStory(
     workspacePath: string,
     input: {
@@ -1222,13 +1294,16 @@ export class BacklogStore {
       developmentStrategy?: StoryDevelopmentStrategy;
       points?: number;
       labels?: string[];
+      dependsOn?: string[];
       acceptanceCriteria?: Array<string | { id?: string; text: string; met?: boolean; evidence?: string }>;
       validationCommands?: string[];
       artifacts?: StoryArtifact[];
     }
   ): Story {
     const cfg = this.readConfig(workspacePath);
-    const id = padId('STORY', cfg.nextIds.story++);
+    const id = padId('STORY', cfg.nextIds.story);
+    const dependsOn = this.validateDependsOn(workspacePath, id, input.dependsOn);
+    cfg.nextIds.story += 1;
     this.writeConfig(workspacePath, cfg);
 
     const status: StoryStatus = input.status ?? 'draft';
@@ -1267,6 +1342,7 @@ export class BacklogStore {
       points: input.points,
       queueOrder,
       labels: input.labels ?? [],
+      dependsOn,
       acceptanceCriteria: criteria,
       validationCommands: input.validationCommands ?? [],
       artifacts: input.artifacts ?? [],
@@ -1294,6 +1370,7 @@ export class BacklogStore {
       developmentStrategy?: StoryDevelopmentStrategy;
       points?: number | null;
       labels?: string[];
+      dependsOn?: string[];
       acceptanceCriteria?: Array<string | { id?: string; text: string; met?: boolean; evidence?: string }>;
       validationCommands?: string[];
       artifacts?: StoryArtifact[];
@@ -1313,6 +1390,10 @@ export class BacklogStore {
     }
   ): Story {
     const existing = this.getStory(workspacePath, id);
+    const dependsOn =
+      patch.dependsOn !== undefined
+        ? this.validateDependsOn(workspacePath, existing.id, patch.dependsOn)
+        : existing.dependsOn;
     const nextStatus = patch.status ?? existing.status;
 
     let queueOrder = existing.queueOrder;
@@ -1364,6 +1445,7 @@ export class BacklogStore {
       points: patch.points === null ? undefined : (patch.points ?? existing.points),
       queueOrder,
       labels: patch.labels ?? existing.labels,
+      dependsOn,
       acceptanceCriteria,
       validationCommands: patch.validationCommands ?? existing.validationCommands,
       artifacts: patch.artifacts ?? existing.artifacts,
@@ -1399,6 +1481,15 @@ export class BacklogStore {
     if (fs.existsSync(planPath)) fs.unlinkSync(planPath);
     const artDir = this.artifactsDir(workspacePath, id);
     if (fs.existsSync(artDir)) fs.rmSync(artDir, { recursive: true, force: true });
+    for (const story of this.listStories(workspacePath)) {
+      if (story.dependsOn.includes(id)) {
+        this.saveStory(workspacePath, {
+          ...story,
+          dependsOn: story.dependsOn.filter((depId) => depId !== id),
+          updatedAt: nowIso(),
+        });
+      }
+    }
     this.normalizeQueueOrder(workspacePath);
   }
 
@@ -1458,6 +1549,7 @@ export class BacklogStore {
         points: story.points,
         queueOrder: story.queueOrder,
         labels: story.labels,
+        dependsOn: story.dependsOn.length > 0 ? story.dependsOn : undefined,
         acceptanceCriteria: story.acceptanceCriteria,
         validationCommands: story.validationCommands,
         artifacts: story.artifacts.length > 0 ? story.artifacts : undefined,

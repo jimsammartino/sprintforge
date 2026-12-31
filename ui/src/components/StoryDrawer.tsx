@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getDependedOnByStories, normalizeDependsOn } from '../../../src/dependencies';
 import {
   STORY_MODEL_OPTIONS,
   STORY_THINKING_OPTIONS,
@@ -27,6 +28,7 @@ import type {
 } from '../../../src/types';
 import { formatArtifactKindLabel, resolveArtifactPath } from '../artifacts';
 import type { GeneratableArtifactType } from '../prompts';
+import { DependsOnSection } from './DependsOnSection';
 
 export interface StoryDrawerProps {
   board: BoardState;
@@ -35,10 +37,11 @@ export interface StoryDrawerProps {
   canUpdateContext: boolean;
   busy: boolean;
   onClose: () => void;
-  onSave: (patch: Record<string, unknown>) => Promise<void>;
+  onSave: (patch: Record<string, unknown>) => Promise<boolean>;
+  onSelectStory: (storyId: string) => void;
   onDelete: (id: string) => Promise<void>;
   onQueue: (id: string) => Promise<void>;
-  onPrepareGit: (id: string, strategy?: GitStrategy) => Promise<void>;
+  onPrepareGit: (story: Story, strategy?: GitStrategy) => Promise<void>;
   onRunChecks: (id: string) => Promise<void>;
   onRefineWithAi: (story: Story) => Promise<void>;
   onExecuteStory: (story: Story, mode: 'current_chat' | 'background_chat') => Promise<void>;
@@ -103,6 +106,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   busy,
   onClose,
   onSave,
+  onSelectStory,
   onDelete,
   onQueue,
   onPrepareGit,
@@ -135,6 +139,10 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   const [criteria, setCriteria] = useState<AcceptanceCriterion[]>(story.acceptanceCriteria);
   const [newCriterion, setNewCriterion] = useState('');
   const [commandsText, setCommandsText] = useState(story.validationCommands.join('\n'));
+  const [dependsOn, setDependsOn] = useState<string[]>(story.dependsOn ?? []);
+  const [pendingNav, setPendingNav] = useState<
+    null | { type: 'open_story'; storyId: string } | { type: 'close' }
+  >(null);
   const [generateMenuOpen, setGenerateMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const generateMenuRef = useRef<HTMLDivElement | null>(null);
@@ -172,7 +180,97 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
     setBlockerReason(story.blockerReason ?? '');
     setCriteria(story.acceptanceCriteria);
     setCommandsText(story.validationCommands.join('\n'));
+    setDependsOn(story.dependsOn ?? []);
   }, [story]);
+
+  const dependedOnBy = useMemo(
+    () => getDependedOnByStories(story.id, board.stories),
+    [story.id, board.stories]
+  );
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (title !== story.title) return true;
+    if (description !== story.description) return true;
+    if (status !== story.status) return true;
+    if (priority !== story.priority) return true;
+    if (model !== (story.model ?? 'repo_default')) return true;
+    if (thinkingLevel !== (story.thinkingLevel ?? 'repo_default')) return true;
+    if (planningStrategy !== (story.planningStrategy ?? 'repo_default')) return true;
+    if (developmentStrategy !== (story.developmentStrategy ?? 'repo_default')) return true;
+    if (epicId !== (story.epicId ?? '')) return true;
+    if (sprintId !== (story.sprintId ?? '')) return true;
+    if (points.trim() !== (story.points !== undefined ? String(story.points) : '')) return true;
+    if (blockerReason !== (story.blockerReason ?? '')) return true;
+
+    const currentCmds = commandsText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const savedCmds = story.validationCommands.map((l) => l.trim()).filter(Boolean);
+    if (currentCmds.length !== savedCmds.length) return true;
+    for (let i = 0; i < currentCmds.length; i += 1) {
+      if (currentCmds[i] !== savedCmds[i]) return true;
+    }
+
+    if (criteria.length !== story.acceptanceCriteria.length) return true;
+    for (let i = 0; i < criteria.length; i += 1) {
+      const a = criteria[i];
+      const b = story.acceptanceCriteria[i];
+      if (a.id !== b.id || a.text !== b.text || a.met !== b.met || (a.evidence ?? '') !== (b.evidence ?? '')) {
+        return true;
+      }
+    }
+
+    const savedDeps = story.dependsOn ?? [];
+    if (dependsOn.length !== savedDeps.length) return true;
+    for (let i = 0; i < dependsOn.length; i += 1) {
+      if (dependsOn[i] !== savedDeps[i]) return true;
+    }
+
+    return false;
+  }, [
+    title,
+    description,
+    status,
+    priority,
+    model,
+    thinkingLevel,
+    planningStrategy,
+    developmentStrategy,
+    epicId,
+    sprintId,
+    points,
+    blockerReason,
+    commandsText,
+    criteria,
+    dependsOn,
+    story,
+  ]);
+
+  const gatedStory: Story = useMemo(
+    () => ({
+      ...story,
+      dependsOn: normalizeDependsOn([...(story.dependsOn ?? []), ...dependsOn]),
+    }),
+    [story, dependsOn]
+  );
+
+  const requestOpenStory = (targetStoryId: string) => {
+    if (targetStoryId === story.id) return;
+    if (hasUnsavedChanges) {
+      setPendingNav({ type: 'open_story', storyId: targetStoryId });
+      return;
+    }
+    onSelectStory(targetStoryId);
+  };
+
+  const requestClose = () => {
+    if (hasUnsavedChanges) {
+      setPendingNav({ type: 'close' });
+      return;
+    }
+    onClose();
+  };
 
   const effectiveGitStrategy: GitStrategy = (() => {
     if (sprintId) {
@@ -226,6 +324,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
       sprintId: sprintId || null,
       points: Number.isNaN(parsedPoints as number) ? null : parsedPoints,
       blockerReason: blockerReason.trim() || null,
+      dependsOn,
       acceptanceCriteria: criteria,
       validationCommands: commandsText
         .split(/\r?\n/)
@@ -254,43 +353,48 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
   const artifacts = story.artifacts ?? [];
 
   const metCount = criteria.filter((c) => c.met).length;
+  const pendingTargetStory =
+    pendingNav?.type === 'open_story'
+      ? board.stories.find((s) => s.id === pendingNav.storyId)
+      : undefined;
 
   return (
-    <div className="sf-backdrop" onClick={onClose}>
-      <div className="sf-drawer" onClick={(e) => e.stopPropagation()}>
-        <div className="sf-drawer-head">
-          <div className="sf-row">
-            <span className="sf-id">{story.id}</span>
-            <span className={`sf-pill ${story.status === 'done' ? 'success' : story.status === 'blocked' ? 'danger' : 'info'}`}>
-              {story.status.replace('_', ' ')}
-            </span>
-            {story.releaseTag && (
-              <span className={`sf-pill ${story.deploymentStatus === 'succeeded' ? 'success' : 'danger'}`}>
-                🏷 {story.releaseTag}
+    <>
+      <div className="sf-backdrop" onClick={requestClose}>
+        <div className="sf-drawer" onClick={(e) => e.stopPropagation()}>
+          <div className="sf-drawer-head">
+            <div className="sf-row">
+              <span className="sf-id">{story.id}</span>
+              <span className={`sf-pill ${story.status === 'done' ? 'success' : story.status === 'blocked' ? 'danger' : 'info'}`}>
+                {story.status.replace('_', ' ')}
               </span>
-            )}
+              {story.releaseTag && (
+                <span className={`sf-pill ${story.deploymentStatus === 'succeeded' ? 'success' : 'danger'}`}>
+                  🏷 {story.releaseTag}
+                </span>
+              )}
+            </div>
+            <div className="sf-row">
+              {story.planFilePath && (
+                <button className="sf-btn sm" disabled={busy} onClick={() => onOpenFile(story.planFilePath!)}>
+                  Open Plan
+                </button>
+              )}
+              {story.filePath && (
+                <button className="sf-btn sm" disabled={busy} onClick={() => onOpenFile(story.filePath!)}>
+                  Open .md
+                </button>
+              )}
+              {canUpdateContext && (
+                <button className="sf-btn sm" disabled={busy} onClick={() => onAttachContext(story)}>
+                  Attach to Chat
+                </button>
+              )}
+              <button className="sf-btn ghost sm" onClick={requestClose}>
+                ✕
+              </button>
+            </div>
           </div>
-          <div className="sf-row">
-            {story.planFilePath && (
-              <button className="sf-btn sm" disabled={busy} onClick={() => onOpenFile(story.planFilePath!)}>
-                Open Plan
-              </button>
-            )}
-            {story.filePath && (
-              <button className="sf-btn sm" disabled={busy} onClick={() => onOpenFile(story.filePath!)}>
-                Open .md
-              </button>
-            )}
-            {canUpdateContext && (
-              <button className="sf-btn sm" disabled={busy} onClick={() => onAttachContext(story)}>
-                Attach to Chat
-              </button>
-            )}
-            <button className="sf-btn ghost sm" onClick={onClose}>
-              ✕
-            </button>
-          </div>
-        </div>
 
         <div className="sf-drawer-body">
           {/* Pipeline Progress Stepper */}
@@ -332,14 +436,14 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
                   <button
                     className="sf-btn primary sm"
                     disabled={busy}
-                    onClick={() => onExecuteStory(story, 'current_chat')}
+                    onClick={() => onExecuteStory(gatedStory, 'current_chat')}
                   >
                     ▶ Run Pipeline in Chat
                   </button>
                   <button
                     className="sf-btn sm"
                     disabled={busy}
-                    onClick={() => onExecuteStory(story, 'background_chat')}
+                    onClick={() => onExecuteStory(gatedStory, 'background_chat')}
                   >
                     ⚡ Run in Background
                   </button>
@@ -538,7 +642,12 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
                 <button
                   className="sf-btn sm"
                   disabled={busy}
-                  onClick={() => onPrepareGit(story.id, effectiveGitStrategy === 'git_worktree' ? 'git_worktree' : 'feature_branch')}
+                  onClick={() =>
+                    onPrepareGit(
+                      gatedStory,
+                      effectiveGitStrategy === 'git_worktree' ? 'git_worktree' : 'feature_branch'
+                    )
+                  }
                 >
                   Create Branch ({effectiveGitStrategy === 'git_worktree' ? 'worktree' : 'feature_branch'})
                 </button>
@@ -600,6 +709,65 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
                 Add
               </button>
             </div>
+          </div>
+
+          <DependsOnSection
+            currentStoryId={story.id}
+            dependsOn={dependsOn}
+            allStories={board.stories}
+            disabled={busy}
+            onAdd={(depId) => setDependsOn((prev) => (prev.includes(depId) ? prev : [...prev, depId]))}
+            onRemove={(depId) => setDependsOn((prev) => prev.filter((id) => id !== depId))}
+            onOpenStory={requestOpenStory}
+          />
+
+          <div className="sf-field">
+            <div className="sf-card-top" style={{ marginBottom: 4 }}>
+              <label className="sf-label" style={{ margin: 0 }}>
+                Depended On By User Stories ({dependedOnBy.length})
+              </label>
+              <span className="sf-pill">Read-only</span>
+            </div>
+            {dependedOnBy.length === 0 ? (
+              <div
+                className="sf-muted"
+                style={{
+                  fontSize: 11.5,
+                  padding: '6px 8px',
+                  border: '1px dashed var(--sf-border-2)',
+                  borderRadius: 6,
+                }}
+              >
+                No other User Stories depend on this User Story.
+              </div>
+            ) : (
+              dependedOnBy.map((depBy) => (
+                <div key={depBy.id} className="sf-dep-row">
+                  <div className="sf-dep-row-info">
+                    <span className="sf-id">{depBy.id}</span>
+                    <button
+                      type="button"
+                      className="sf-link"
+                      title={depBy.title}
+                      onClick={() => requestOpenStory(depBy.id)}
+                    >
+                      {depBy.title}
+                    </button>
+                  </div>
+                  <span
+                    className={`sf-pill ${
+                      depBy.status === 'done'
+                        ? 'success'
+                        : depBy.status === 'blocked'
+                          ? 'danger'
+                          : ''
+                    }`}
+                  >
+                    {depBy.status.replace(/_/g, ' ')}
+                  </span>
+                </div>
+              ))
+            )}
           </div>
 
           <div className="sf-field">
@@ -731,7 +899,7 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
             Delete Story
           </button>
           <div className="sf-row">
-            <button className="sf-btn sm" onClick={onClose}>
+            <button className="sf-btn sm" onClick={requestClose}>
               Cancel
             </button>
             <button className="sf-btn primary sm" disabled={busy} onClick={handleSave}>
@@ -741,5 +909,76 @@ export const StoryDrawer: React.FC<StoryDrawerProps> = ({
         </div>
       </div>
     </div>
+
+    {pendingNav && (
+      <div className="sf-backdrop center sf-confirm-backdrop" onClick={() => setPendingNav(null)}>
+        <div
+          className="sf-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sf-save-changes-title"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="sf-modal-head">
+            <strong id="sf-save-changes-title">Save Changes</strong>
+            <button className="sf-btn ghost sm" onClick={() => setPendingNav(null)}>
+              ✕
+            </button>
+          </div>
+          <div className="sf-modal-body">
+            <p style={{ margin: 0 }}>
+              {pendingNav.type === 'open_story'
+                ? `You have unsaved changes on ${story.id}. Save your changes before opening ${
+                    pendingTargetStory
+                      ? `${pendingTargetStory.id} ("${pendingTargetStory.title}")`
+                      : pendingNav.storyId
+                  }?`
+                : `You have unsaved changes on ${story.id}. Save your changes before closing?`}
+            </p>
+          </div>
+          <div className="sf-modal-foot">
+            <button className="sf-btn sm" disabled={busy} onClick={() => setPendingNav(null)}>
+              Cancel
+            </button>
+            <div className="sf-row">
+              <button
+                className="sf-btn danger sm"
+                disabled={busy}
+                onClick={() => {
+                  const nav = pendingNav;
+                  setPendingNav(null);
+                  if (nav.type === 'open_story') {
+                    onSelectStory(nav.storyId);
+                  } else {
+                    onClose();
+                  }
+                }}
+              >
+                {pendingNav.type === 'open_story' ? 'Discard & Open' : 'Discard Changes'}
+              </button>
+              <button
+                className="sf-btn primary sm"
+                disabled={busy}
+                onClick={async () => {
+                  const nav = pendingNav;
+                  const ok = await onSave(buildSavePatch());
+                  setPendingNav(null);
+                  if (ok && nav) {
+                    if (nav.type === 'open_story') {
+                      onSelectStory(nav.storyId);
+                    } else {
+                      onClose();
+                    }
+                  }
+                }}
+              >
+                {pendingNav.type === 'open_story' ? 'Save & Open' : 'Save Changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 };
