@@ -3,13 +3,14 @@ id: STORY-005
 title: Ambiguity Strategy option
 epicId: EPIC-001
 sprintId: SPRINT-001
-status: validating
-pipelineStage: releasing
+status: done
+pipelineStage: released
 priority: medium
 model: repo_default
 thinkingLevel: repo_default
 planningStrategy: repo_default
 developmentStrategy: repo_default
+ambiguityStrategy: repo_default
 labels: []
 acceptanceCriteria:
   - id: AC-1
@@ -57,13 +58,18 @@ acceptanceCriteria:
       strictly read-only at the bottom of StoryDrawer.
 validationCommands: []
 planFilePath: C:\Users\jimsa\source\repos\Antigravity\sprintforge\.backlog\plans\STORY-005-plan.md
-gitBranch: story/story-005-ambiguity-strategy-option
+gitBranch: main
 executionMode: current_chat
-conversationId: e2145c12-c771-40eb-9bbb-f669c7d42c22
-lastRunId: RUN-039
+conversationId: 3a1fd4ae-601a-4664-bbf6-044b493fa6e3
+lastRunId: RUN-040
 lastValidationStatus: passed
+releaseVersion: 0.6.0
+releaseTag: v0.6.0
+releaseCommit: ea599d91eba0d87259e328d5e553902b4de50d89
+deploymentStatus: succeeded
+completedAt: '2026-12-31T22:28:00.512Z'
 createdAt: '2026-12-31T21:49:18.328Z'
-updatedAt: '2026-12-31T22:25:35.972Z'
+updatedAt: '2026-12-31T22:28:09.733Z'
 ---
 
 Add a "Decisions Made" list (defaults to empty) to the bottom of the User Story UI. This list is read-only for the end user.
