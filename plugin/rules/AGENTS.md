@@ -21,13 +21,17 @@ When working on any Epic, Sprint, or User Story tracked by SprintForge:
   `epic.artifacts`, repository docs/codebase context, and existing `.backlog/`
   stories (to prevent duplicates), create every returned story sequentially in
   strict dependency/execution order via `create_story` assigned to `epicId`
-  (with optional `sprintId` and chosen `status`), call `open_board`, and
-  **never queue or auto-execute** generated stories.
+  (with optional `sprintId` and chosen `status`) while tracking each created
+  `STORY-xxx` ID and passing resolved `dependsOn` story IDs to `create_story`,
+  call `open_board`, and **never queue or auto-execute** generated stories.
 - When asked to generate a User Story artifact (Process Diagram or UI
   Wireframe), launch `story-artifact-generator` via `invoke_subagent`, attach
   the resulting file via `add_story_artifact` (`generated: true`), and call
   `open_board`.
-- Whenever a queued User Story is processed, honor its resolved `model`,
+- Whenever a queued User Story is processed, first verify that every story in
+  `story.dependsOn` has `status: "done"` (if any dependency is incomplete, do
+  NOT process the story — report the unmet dependencies clearly and stop), then
+  honor its resolved `model`,
   `thinkingLevel`, `planningStrategy`, and `developmentStrategy` settings by
   resolving `"repo_default"` (`<Use Repo default>`) against the Repo's
   `config.model`, `config.thinkingLevel`, `config.planningStrategy`, and

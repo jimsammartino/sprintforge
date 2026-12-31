@@ -1,0 +1,17 @@
+{
+  "id": "RUN-029",
+  "storyId": "STORY-004",
+  "kind": "implement",
+  "status": "passed",
+  "actor": "story-developer",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "a11110bc-9fb7-47ae-a6e4-e3e8160590fd",
+  "gitBranch": "story/story-004-allow-users-to-build-a-list-of-depends-on-",
+  "diffSummary": "Working tree:\nM .backlog/config.json\n M .backlog/stories/STORY-004.md\n M plugin/agents/epic-story-generator.md\n M plugin/rules/AGENTS.md\n M plugin/skills/sprintforge-execute/SKILL.md\n M plugin/skills/sprintforge-plan/SKILL.md\n M src/server.ts\n M src/store.ts\n M src/types.ts\n M tests/sprintforge.test.mjs\n M ui/src/App.tsx\n M ui/src/components/Modals.tsx\n M ui/src/components/StoryDrawer.tsx\n M ui/src/prompts.ts\n M ui/src/styles.css\n?? .backlog/plans/STORY-004-plan.md\n?? .backlog/runs/RUN-025.json\n?? .backlog/runs/RUN-026.json\n?? .backlog/runs/RUN-027.json\n?? .backlog/runs/RUN-028.json\n?? src/dependencies.ts\n?? ui/src/components/DependsOnSection.tsx\n\nUnstaged diff:\n.backlog/config.json                       |   2 +-\n .backlog/stories/STORY-004.md              |  12 +-\n plugin/agents/epic-story-generator.md      |  26 ++-\n plugin/rules/AGENTS.md                     |  10 +-\n plugin/skills/sprintforge-execute/SKILL.md |  25 ++-\n plugin/skills/sprintforge-plan/SKILL.md    |  16 +-\n src/server.ts                              | 113 ++++++++--\n src/store.ts                               |  94 ++++++++-\n src/types.ts                               |   7 +\n tests/sprintforge.test.mjs                 | 311 ++++++++++++++++++++++++++++\n ui/src/App.tsx                             | 169 +++++++++++++--\n ui/src/components/Modals.tsx               |  14 +-\n ui/src/components/StoryDrawer.tsx          | 317 +++++++++++++++++++++++++----\n ui/src/prompts.ts                          |  33 ++-\n ui/src/styles.css                          | 155 ++++++++++++++\n 15 files changed, 1211 insertions(+), 93 deletions(-)",
+  "summary": "Implemented STORY-004 across src/dependencies.ts, ui/src/components/DependsOnSection.tsx, src/types.ts, src/store.ts, src/server.ts, ui/src/components/StoryDrawer.tsx, ui/src/components/Modals.tsx, ui/src/App.tsx, ui/src/styles.css, ui/src/prompts.ts, plugin docs, and tests/sprintforge.test.mjs. Local tsc, build, and 6/6 E2E tests passed.",
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T04:40:31.955Z",
+  "finishedAt": "2026-12-31T04:40:31.955Z"
+}

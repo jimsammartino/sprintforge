@@ -1,0 +1,24 @@
+{
+  "id": "RUN-026",
+  "storyId": "STORY-004",
+  "kind": "verify_plan",
+  "status": "failed",
+  "actor": "story-verifier",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "25afb8ae-add1-4827-b60f-dca6fb1b7f28",
+  "gitBranch": "story/story-004-allow-users-to-build-a-list-of-depends-on-",
+  "summary": "Plan Review iteration 1 VERDICT: ISSUES_FOUND (6 issues: unsaved dependsOn removal & callTool persistent alert, ontoolresult alert reset, StoryDrawer key/pendingNav race/confirm backdrop, DependsOnSection ref boundary, buildGenerateArtifactPrompt AC-5 retrofit, hasUnsavedChanges normalization).",
+  "issues": [
+    "Unsaved dependsOn removal in StoryDrawer can bypass the UI gate while backend still rejects; also callTool turns isError responses with structuredContent.unmetDependencies into a 4s transient toast instead of persistentAlert. Gate against union of story.dependsOn and edited dependsOn, and make callTool surface persistentAlert when res.isError includes unmetDependencies.",
+    "Clear setPersistentAlert(null) inside createdApp.ontoolresult on external workspace switch in addition to resetRepoScopedUi().",
+    "Key StoryDrawer with workspacePath:story.id to reset scroll/picker state on navigation; remove setPendingNav(null) from useEffect([story]) and capture const nav = pendingNav before await onSave; render .sf-confirm-backdrop as a sibling outside .sf-backdrop (or stopPropagation).",
+    "Attach DependsOnSection outside-click ref to the root wrapper enclosing both the + Add button and .sf-dep-picker.",
+    "Retrofit formatDependsOnSection(board, story) into buildGenerateArtifactPrompt and buildValidateStoryPrompt in ui/src/prompts.ts for full AC-5 generative coverage.",
+    "Normalize story.validationCommands, points.trim(), and (a.evidence ?? '') in hasUnsavedChanges to prevent false-positive Save Changes dialogs."
+  ],
+  "checks": [],
+  "criterionVerdicts": [],
+  "startedAt": "2026-12-31T04:30:09.026Z",
+  "finishedAt": "2026-12-31T04:30:09.026Z"
+}

@@ -83,6 +83,18 @@ function formatArtifactsSection(story: Story): string {
     .join('\n')}`;
 }
 
+function formatDependsOnSection(board: BoardState, story: Story): string {
+  if (!story.dependsOn || story.dependsOn.length === 0) return '';
+  const byId = new Map(board.stories.map((s) => [s.id, s]));
+  const lines = story.dependsOn.map((depId) => {
+    const dep = byId.get(depId);
+    if (!dep) return `- ${depId} (missing — MUST be resolved before processing)`;
+    const stateNote = dep.status === 'done' ? 'done' : `${dep.status} — incomplete`;
+    return `- ${dep.id}: ${dep.title} (${stateNote})`;
+  });
+  return `Depends On User Stories (ALL must have status="done" before processing this story):\n${lines.join('\n')}`;
+}
+
 function formatEpicArtifactsSection(epic: Epic): string {
   if (!epic.artifacts || epic.artifacts.length === 0) return '';
   return `Attached Epic Artifacts (MUST be read and reviewed in full):\n${epic.artifacts
@@ -97,7 +109,7 @@ export function buildPlanEpicPrompt(board: BoardState, epic: Epic): string {
     epic.description ? `Epic description:\n${epic.description}` : '',
     epic.goals.length > 0 ? `Goals:\n${epic.goals.map((g) => `- ${g}`).join('\n')}` : '',
     formatEpicArtifactsSection(epic),
-    `Inspect the codebase first, ask clarifying questions if any requirements are ambiguous, then create stories using the SprintForge MCP tools with explicit acceptance criteria and assign them to ${epic.id}.`,
+    `Inspect the codebase first, ask clarifying questions if any requirements are ambiguous, then create prerequisite stories first and pass \`dependsOn: ["STORY-xxx", ...]\` on dependent stories using the SprintForge MCP tools (\`create_story\`) with explicit acceptance criteria and assign them to ${epic.id}.`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -151,8 +163,8 @@ export function buildGenerateEpicStoriesPrompt(
     `Instructions:`,
     `1. Call \`get_board_state\` for \`${board.workspacePath}\` (if needed for the latest state) and launch a subagent via \`invoke_subagent\` with \`TypeName: "epic-story-generator"\` and \`Role: "Epic Story Generator"\`, strictly honoring the Repo Model & Thinking Level directive above.`,
     `2. Pass the full Epic details (${epic.id}), all attached Epic artifact file paths, workspace path (\`${board.workspacePath}\`), target initial status (\`${initialStatus}\`), target sprint (${sprintId ? `\`${sprintId}\`` : 'none'}), existing backlog context, and \`runSelfAudit: ${runSelfAudit}\` to \`epic-story-generator\`.`,
-    `3. Wait for \`epic-story-generator\` to deeply review all available resources — the Epic's description and goals, every attached Epic artifact, the repository codebase and markdown documentation (\`README.md\`, \`AGENTS.md\`, \`ARCHITECTURE.md\`, design docs, and tests), and all existing \`.backlog/\` Epics/Sprints/Stories (to strictly prevent duplicates) — decompose the Epic into right-sized, vertical-slice User Stories in **strict dependency/execution order** with clear In-Scope / Out-of-Scope boundaries and objective, testable Acceptance Criteria${runSelfAudit ? ', perform its completeness & dependency-ordering self-audit to catch missed Epic goals, overlaps, or ordering gaps,' : ' (skipping the optional self-audit since it is disabled),'} and return the final ordered story set.`,
-    `4. Automatically create EVERY returned User Story **in exact dependency order** via \`create_story\` with \`workspacePath: "${board.workspacePath}"\`, \`epicId: "${epic.id}"\`, ${sprintId ? `\`sprintId: "${sprintId}"\`, ` : ''}\`status: "${initialStatus}"\`, \`priority\`, \`title\`, \`description\` (including clear In-Scope / Out-of-Scope boundaries and dependency notes), \`labels\`, \`acceptanceCriteria\` (objective, testable), and optional \`validationCommands\`.`,
+    `3. Wait for \`epic-story-generator\` to deeply review all available resources — the Epic's description and goals, every attached Epic artifact, the repository codebase and markdown documentation (\`README.md\`, \`AGENTS.md\`, \`ARCHITECTURE.md\`, design docs, and tests), and all existing \`.backlog/\` Epics/Sprints/Stories (to strictly prevent duplicates) — decompose the Epic into right-sized, vertical-slice User Stories in **strict dependency/execution order** with clear In-Scope / Out-of-Scope boundaries, a populated \`dependsOn\` array referencing existing \`STORY-xxx\` IDs and/or strictly earlier generated stories (\`"order:<N>"\` or exact prior story title), and objective, testable Acceptance Criteria${runSelfAudit ? ', perform its completeness & dependency-ordering self-audit to catch missed Epic goals, overlaps, or ordering gaps,' : ' (skipping the optional self-audit since it is disabled),'} and return the final ordered story set.`,
+    `4. Automatically create EVERY returned User Story **sequentially in exact dependency order** via \`create_story\` with \`workspacePath: "${board.workspacePath}"\`, \`epicId: "${epic.id}"\`, ${sprintId ? `\`sprintId: "${sprintId}"\`, ` : ''}\`status: "${initialStatus}"\`, \`priority\`, \`title\`, \`description\` (including clear In-Scope / Out-of-Scope boundaries and dependency notes), \`labels\`, \`dependsOn\` (resolved to real \`STORY-xxx\` IDs), \`acceptanceCriteria\` (objective, testable), and optional \`validationCommands\`. After each \`create_story\` call, **capture the real \`STORY-xxx\` ID returned** (mapping each story's \`order\` and exact \`title\` → \`STORY-xxx\`) and resolve each subsequent story's \`dependsOn\` entries (\`"order:<N>"\`, prior story title, or existing \`STORY-xxx\` ID) into real \`STORY-xxx\` IDs passed via \`dependsOn: ["STORY-xxx", ...]\` so every generated User Story has its **Depends On User Stories** list automatically populated.`,
     `5. Call \`open_board\` with \`workspacePath: "${board.workspacePath}"\`, \`view: "board"\`, and \`selectedEpicId: "${epic.id}"\` so the newly created stories appear immediately on the board.`,
     `6. **Do NOT queue or auto-execute any generated User Stories.** Stop after creating all stories, refreshing the board, and summarizing the created stories in dependency order for developer review.`,
   ]
@@ -165,7 +177,7 @@ export function buildPlanSprintPrompt(board: BoardState, sprint: Sprint): string
     `Use the \`sprintforge-plan\` workflow for workspace \`${board.workspacePath}\`.`,
     `Let's plan ${sprint.id} ("${sprint.name}").`,
     sprint.goal ? `Sprint Goal: ${sprint.goal}` : '',
-    `Review the current backlog epics and stories in SprintForge, propose which stories belong in ${sprint.id} (or create missing ones), verify their acceptance criteria are objective and testable, and queue the agreed stories in execution order.`,
+    `Review the current backlog epics and stories in SprintForge, propose which stories belong in ${sprint.id} (or create missing ones, setting \`dependsOn: ["STORY-xxx", ...]\` on any dependent stories), verify their acceptance criteria are objective and testable, and queue the agreed stories respecting \`dependsOn\` prerequisite ordering.`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -176,11 +188,12 @@ export function buildRefineStoryPrompt(board: BoardState, story: Story): string 
     `Use the \`sprintforge-plan\` workflow for workspace \`${board.workspacePath}\`.`,
     `Help me refine User Story ${story.id} ("${story.title}") so it is ready to queue and execute.`,
     story.description ? `Current description:\n${story.description}` : 'Current description: (empty)',
+    formatDependsOnSection(board, story),
     story.acceptanceCriteria.length > 0
       ? `Current acceptance criteria:\n${story.acceptanceCriteria.map((ac) => `- [${ac.id}] ${ac.text}`).join('\n')}`
       : 'Current acceptance criteria: (none yet)',
     formatArtifactsSection(story),
-    `Inspect the relevant files in the codebase, clarify any gaps with me, then update ${story.id} via \`update_story\` with crisp acceptance criteria, validation commands, and status="ready".`,
+    `Inspect the relevant files in the codebase, clarify any gaps with me, then update ${story.id} via \`update_story\` with crisp acceptance criteria, \`dependsOn\` (if prerequisite User Stories exist), validation commands, and status="ready".`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -203,6 +216,7 @@ export function buildExecuteStoryPrompt(
   const resolvedStrategies = resolveStoryPipelineStrategies(story, board.config);
 
   const stageSteps: string[] = [
+    `Verify that every User Story listed in \`${story.id}.dependsOn\` has \`status: "done"\` before creating a branch or running any stage (\`prepare_story_git\` enforces this gate and refuses if any dependency is incomplete; if any dependency is incomplete, stop and report the unmet dependencies clearly).`,
     `Create a new Git feature branch named for ${story.id} via \`prepare_story_git\` (\`requireFeatureBranch: true\`).`,
   ];
 
@@ -280,6 +294,7 @@ export function buildExecuteStoryPrompt(
     cfg?.deployCommand ? `Deploy Command: \`${cfg.deployCommand}\`` : '',
     cfg?.versionFile ? `Version File: \`${cfg.versionFile}\` (tag prefix: \`${cfg.tagPrefix}\`)` : `Tag Prefix: \`${cfg?.tagPrefix ?? 'v'}\``,
     story.description ? `Description:\n${story.description}` : '',
+    formatDependsOnSection(board, story),
     formatArtifactsSection(story),
     `Acceptance Criteria:\n${criteriaText}`,
     `Execute EVERY stage below in order according to the resolved Planning Strategy and Development Strategy, waiting for each launched agent to finish before proceeding:`,
@@ -302,14 +317,16 @@ export function buildRunQueuePrompt(board: BoardState, sprintId?: string): strin
           : r.thinkingSuffix
             ? `conversation model ${r.thinkingSuffix}`
             : 'conversation default (omit Model)';
-      return `${idx + 1}. ${s.id}: ${s.title} [Model: ${formatModelLabel(r.storyModel)}, Thinking: ${formatThinkingLabel(r.storyThinkingLevel)} -> ${target} | Plan: ${formatPlanningStrategyShortLabel(strat.effectivePlanningStrategy)} | Dev: ${formatDevelopmentStrategyShortLabel(strat.effectiveDevelopmentStrategy)}]`;
+      const depsSuffix =
+        s.dependsOn && s.dependsOn.length > 0 ? ` | Depends On: ${s.dependsOn.join(', ')}` : '';
+      return `${idx + 1}. ${s.id}: ${s.title} [Model: ${formatModelLabel(r.storyModel)}, Thinking: ${formatThinkingLabel(r.storyThinkingLevel)} -> ${target} | Plan: ${formatPlanningStrategyShortLabel(strat.effectivePlanningStrategy)} | Dev: ${formatDevelopmentStrategyShortLabel(strat.effectiveDevelopmentStrategy)}${depsSuffix}]`;
     })
     .join('\n');
   return [
     `Use the \`sprintforge-execute\` multi-agent delivery pipeline to process the queued SprintForge stories sequentially in workspace \`${board.workspacePath}\`.`,
     sprintId ? `Scope: Sprint ${sprintId}` : 'Scope: All queued stories',
     `Current Queue:\n${list}`,
-    `For each queued story in order: claim it via \`get_next_queued_story\` (\`claim: true\`), inspect both \`effectiveModelConfig\` and \`effectivePipelineStrategies\` (resolving \`repo_default\` against Repo \`config.model\`, \`config.thinkingLevel\`, \`config.planningStrategy\`, and \`config.developmentStrategy\`; honoring \`conversation_default\` and applying \`Gemini Carbon\` \`(XHigh)\` → \`(High)\` fallback). On EVERY \`invoke_subagent\` call apply the 4-case Model rule: (A) both concrete → pass \`effectiveModelConfig.subagentModel\`; (B) concrete model + \`conversation_default\` thinking → pass that model with the active conversation's thinking suffix; (C) \`conversation_default\` model + concrete thinking → pass the active conversation's Gemini family with \`thinkingSuffix\`; (D) both \`conversation_default\` → omit \`Model\`. Create the story's named feature branch and execute each story strictly according to its resolved \`effectivePlanningStrategy\` (\`plan_verify_iterative\`, \`plan_verify_once\`, \`plan_only\`, or \`no_planning\`) and \`effectiveDevelopmentStrategy\` (\`develop_build_verify_iterative\`, \`develop_build_verify_once\`, or \`develop_build_only\`) per \`sprintforge-execute\`, followed by Release Agent commit/merge/push/tag/deploy and final story status update. Stop and report immediately if any story becomes \`blocked\`.`,
+    `For each queued story in order: claim the next runnable story via \`get_next_queued_story\` (\`claim: true\`, which automatically skips queued stories whose \`dependsOn\` prerequisites are not yet \`done\`). If \`get_next_queued_story\` returns \`story: null\` with \`blockedByDependencies\`, stop and report the unmet dependencies clearly to the user. Otherwise inspect both \`effectiveModelConfig\` and \`effectivePipelineStrategies\` (resolving \`repo_default\` against Repo \`config.model\`, \`config.thinkingLevel\`, \`config.planningStrategy\`, and \`config.developmentStrategy\`; honoring \`conversation_default\` and applying \`Gemini Carbon\` \`(XHigh)\` → \`(High)\` fallback). On EVERY \`invoke_subagent\` call apply the 4-case Model rule: (A) both concrete → pass \`effectiveModelConfig.subagentModel\`; (B) concrete model + \`conversation_default\` thinking → pass that model with the active conversation's thinking suffix; (C) \`conversation_default\` model + concrete thinking → pass the active conversation's Gemini family with \`thinkingSuffix\`; (D) both \`conversation_default\` → omit \`Model\`. Create the story's named feature branch and execute each story strictly according to its resolved \`effectivePlanningStrategy\` (\`plan_verify_iterative\`, \`plan_verify_once\`, \`plan_only\`, or \`no_planning\`) and \`effectiveDevelopmentStrategy\` (\`develop_build_verify_iterative\`, \`develop_build_verify_once\`, or \`develop_build_only\`) per \`sprintforge-execute\`, followed by Release Agent commit/merge/push/tag/deploy and final story status update. Stop and report immediately if any story becomes \`blocked\`.`,
   ].join('\n\n');
 }
 
@@ -325,6 +342,7 @@ export function buildValidateStoryPrompt(board: BoardState, story: Story): strin
     formatModelDirective(resolvedModel),
     story.gitBranch ? `Branch: ${story.gitBranch}` : '',
     story.worktreePath ? `Worktree: ${story.worktreePath}` : '',
+    formatDependsOnSection(board, story),
     formatArtifactsSection(story),
     `Acceptance Criteria to verify:\n${criteriaText}`,
     `Launch **Verifier Agent** (\`story-verifier\`, Code Review Mode) and **Build Agent** (\`story-builder\` / \`run_validation_checks\`) to audit bugs, architecture/coding-standards/markdown-doc violations, story inconsistencies, out-of-scope edits, and build health, then record findings via \`record_execution_run\` and refresh the board.`,
@@ -347,6 +365,7 @@ export function buildGenerateArtifactPrompt(
   return [
     `Generate a **${label}** artifact for SprintForge User Story ${story.id} ("${story.title}") in workspace \`${board.workspacePath}\`.`,
     story.description ? `Description:\n${story.description}` : '',
+    formatDependsOnSection(board, story),
     `Acceptance Criteria:\n${criteriaText}`,
     formatArtifactsSection(story),
     `Instructions:`,

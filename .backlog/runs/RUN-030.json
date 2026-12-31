@@ -1,0 +1,43 @@
+{
+  "id": "RUN-030",
+  "storyId": "STORY-004",
+  "kind": "verify_code",
+  "status": "passed",
+  "actor": "story-verifier",
+  "iteration": 1,
+  "executionMode": "current_chat",
+  "conversationId": "2e21365b-49ef-4fea-a2f3-2773e6e1f647",
+  "gitBranch": "story/story-004-allow-users-to-build-a-list-of-depends-on-",
+  "diffSummary": "Working tree:\nM .backlog/config.json\n M .backlog/stories/STORY-004.md\n M plugin/agents/epic-story-generator.md\n M plugin/rules/AGENTS.md\n M plugin/skills/sprintforge-execute/SKILL.md\n M plugin/skills/sprintforge-plan/SKILL.md\n M src/server.ts\n M src/store.ts\n M src/types.ts\n M tests/sprintforge.test.mjs\n M ui/src/App.tsx\n M ui/src/components/Modals.tsx\n M ui/src/components/StoryDrawer.tsx\n M ui/src/prompts.ts\n M ui/src/styles.css\n?? .backlog/plans/STORY-004-plan.md\n?? .backlog/runs/RUN-025.json\n?? .backlog/runs/RUN-026.json\n?? .backlog/runs/RUN-027.json\n?? .backlog/runs/RUN-028.json\n?? .backlog/runs/RUN-029.json\n?? src/dependencies.ts\n?? ui/src/components/DependsOnSection.tsx\n\nUnstaged diff:\n.backlog/config.json                       |   2 +-\n .backlog/stories/STORY-004.md              |  12 +-\n plugin/agents/epic-story-generator.md      |  26 ++-\n plugin/rules/AGENTS.md                     |  10 +-\n plugin/skills/sprintforge-execute/SKILL.md |  25 ++-\n plugin/skills/sprintforge-plan/SKILL.md    |  16 +-\n src/server.ts                              | 113 ++++++++--\n src/store.ts                               |  94 ++++++++-\n src/types.ts                               |   7 +\n tests/sprintforge.test.mjs                 | 311 ++++++++++++++++++++++++++++\n ui/src/App.tsx                             | 169 +++++++++++++--\n ui/src/components/Modals.tsx               |  14 +-\n ui/src/components/StoryDrawer.tsx          | 317 +++++++++++++++++++++++++----\n ui/src/prompts.ts                          |  33 ++-\n ui/src/styles.css                          | 155 ++++++++++++++\n 15 files changed, 1211 insertions(+), 93 deletions(-)",
+  "summary": "Code Review VERDICT: APPROVED. Audited all 15 modified/created files against STORY-004, approved plan, strict TypeScript, and plugin docs. Zero bugs, zero standard violations, zero out-of-scope edits; AC-1 through AC-5 all met.",
+  "checks": [],
+  "criterionVerdicts": [
+    {
+      "criterionId": "AC-1",
+      "met": true,
+      "evidence": "ui/src/components/StoryDrawer.tsx renders DependsOnSection displaying the Depends On User Stories list with ID, clickable title, status badge, and empty state; also included in CreateStoryModal (ui/src/components/Modals.tsx)."
+    },
+    {
+      "criterionId": "AC-2",
+      "met": true,
+      "evidence": "ui/src/components/DependsOnSection.tsx provides + Add button above the list and Remove button per item; persisted to YAML frontmatter via buildSavePatch, src/store.ts, and src/server.ts."
+    },
+    {
+      "criterionId": "AC-3",
+      "met": true,
+      "evidence": "ui/src/components/DependsOnSection.tsx paired with src/dependencies.ts (filterDependencyCandidates) provides inline typeahead search matching story title/name, description, and ID (excluding self, duplicates, and cycles) with 1-click selection."
+    },
+    {
+      "criterionId": "AC-4",
+      "met": true,
+      "evidence": "UI processing gates in App.tsx (handleExecuteStory, handleRunQueue, onPrepareGit, callTool unmetDependencies interception) & StoryDrawer.tsx (gatedStory), persistent dismissible toast-like alert (.sf-alert-toast, no setTimeout), and backend gates in src/store.ts & src/server.ts (prepare_story_git, get_next_queued_story), verified by E2E tests."
+    },
+    {
+      "criterionId": "AC-5",
+      "met": true,
+      "evidence": "ui/src/prompts.ts (buildGenerateEpicStoriesPrompt mapping order/titles/IDs to dependsOn in create_story, plus Plan/Sprint/Refine/Artifact/Validate/Execute/Queue prompts), plugin/agents/epic-story-generator.md, plugin/skills/sprintforge-plan/SKILL.md, plugin/skills/sprintforge-execute/SKILL.md, and plugin/rules/AGENTS.md."
+    }
+  ],
+  "startedAt": "2026-12-31T04:43:13.003Z",
+  "finishedAt": "2026-12-31T04:43:13.003Z"
+}

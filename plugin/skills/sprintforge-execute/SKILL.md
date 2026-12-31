@@ -69,18 +69,35 @@ defaults `config.planningStrategy` and `config.developmentStrategy` (or read
 | `develop_build_verify_once` | `Develop, Build and Verify (cancel if verification fails)` | Run Developer Agent → run Code Verifier **once** (if `VERDICT: ISSUES_FOUND`, record failed `verify_code` run, mark `status: "blocked"`, `pipelineStage: "failed"`, clear `blockerReason`, call `open_board`, and **cancel/stop immediately** without looping) → run Build Agent **once** (if `VERDICT: ISSUES_FOUND`, record failed `build` run, mark `status: "blocked"`, `pipelineStage: "failed"`, clear `blockerReason`, call `open_board`, and **cancel/stop immediately** without looping). |
 | `develop_build_only` | `Develop and Build only` | Run Developer Agent (`nextPipelineStage: "building"`) → **skip Code Verification completely** → run Build Agent iteratively (loop build failures back to Developer up to `maxReviewIterations`, without invoking Code Verifier) until `VERDICT: PASSED`. |
 
+### Dependency Gate (Mandatory)
+
+A User Story **cannot be processed** unless every story listed in
+`story.dependsOn` has `status: "done"`:
+
+- **Queue mode:** `get_next_queued_story` automatically skips queued stories
+  whose `dependsOn` prerequisites are not yet `done` (and returns
+  `story: null` with `blockedByDependencies` when all queued stories are
+  blocked).
+- **Single story & branch preparation:** `prepare_story_git` checks
+  `story.dependsOn` and refuses with an error listing all unmet dependencies if
+  any prerequisite story is missing or not `done`.
+- If a targeted story (or all remaining queued stories) has unmet dependencies,
+  **do NOT process it** — report the unmet dependencies clearly to the user and
+  stop.
+
 ---
 
 ## Stage 1: Claim Story & Create Feature Branch
 
-1. Claim the story:
-   - Queue mode: call `get_next_queued_story` with `claim: true` (and read `effectiveModelConfig` and `effectivePipelineStrategies`).
-   - Single story mode: call `get_board_state`, resolve effective model/thinking and planning/development strategies, then call `update_story` setting
+1. Verify all `story.dependsOn` prerequisites have `status: "done"` and claim the story:
+   - Queue mode: call `get_next_queued_story` with `claim: true` (automatically skipping stories with unmet dependencies; inspect `effectiveModelConfig`, `effectivePipelineStrategies`, and any `blockedByDependencies` / `skippedBlockedStories`).
+   - Single story mode: call `get_board_state`, confirm every story in `story.dependsOn` has `status: "done"` (stop and report unmet dependencies if not), resolve effective model/thinking and planning/development strategies, then call `update_story` setting
      `status: "in_progress"` and `pipelineStage: "git_branch"`.
 2. Call `prepare_story_git` with `requireFeatureBranch: true` so a new Git
    feature branch named for the User Story (`story/<id>-<slug>`) is created
    (either checked out directly or in an isolated worktree if `git_worktree` is
-   configured). `prepare_story_git` automatically transitions `pipelineStage`
+   configured). `prepare_story_git` also enforces the `dependsOn` completion
+   gate and automatically transitions `pipelineStage`
    to `"developing"` when `effectivePlanningStrategy === "no_planning"` (and
    `"planning"` otherwise).
 3. Record the resulting `gitBranch` and working directory (`worktreePath` if

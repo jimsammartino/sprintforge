@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { formatArtifactKindLabel, resolveArtifactPath } from '../artifacts';
+import { DependsOnSection } from './DependsOnSection';
 import {
   REPO_MODEL_OPTIONS,
   REPO_THINKING_OPTIONS,
@@ -30,6 +31,7 @@ import type {
   RepoModelSetting,
   RepoThinkingLevel,
   Sprint,
+  Story,
   StoryDevelopmentStrategy,
   StoryModelSetting,
   StoryPlanningStrategy,
@@ -1214,6 +1216,7 @@ export const CreateSprintModal: React.FC<{
 export const CreateStoryModal: React.FC<{
   epics: Epic[];
   sprints: Sprint[];
+  stories: Story[];
   repoConfig?: ProjectConfig;
   defaultEpicId?: string;
   defaultSprintId?: string;
@@ -1229,9 +1232,10 @@ export const CreateStoryModal: React.FC<{
     thinkingLevel: StoryThinkingLevel;
     planningStrategy: StoryPlanningStrategy;
     developmentStrategy: StoryDevelopmentStrategy;
+    dependsOn?: string[];
     acceptanceCriteria: string[];
   }) => Promise<void>;
-}> = ({ epics, sprints, repoConfig, defaultEpicId, defaultSprintId, onClose, onCreate }) => {
+}> = ({ epics, sprints, stories, repoConfig, defaultEpicId, defaultSprintId, onClose, onCreate }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [epicId, setEpicId] = useState(defaultEpicId ?? '');
@@ -1243,6 +1247,7 @@ export const CreateStoryModal: React.FC<{
   const [planningStrategy, setPlanningStrategy] = useState<StoryPlanningStrategy>('repo_default');
   const [developmentStrategy, setDevelopmentStrategy] = useState<StoryDevelopmentStrategy>('repo_default');
   const [criteriaText, setCriteriaText] = useState('');
+  const [dependsOn, setDependsOn] = useState<string[]>([]);
 
   return (
     <div className="sf-backdrop center" onClick={onClose}>
@@ -1398,6 +1403,12 @@ export const CreateStoryModal: React.FC<{
               placeholder="Criterion 1&#10;Criterion 2"
             />
           </div>
+          <DependsOnSection
+            dependsOn={dependsOn}
+            allStories={stories}
+            onAdd={(depId) => setDependsOn((prev) => (prev.includes(depId) ? prev : [...prev, depId]))}
+            onRemove={(depId) => setDependsOn((prev) => prev.filter((id) => id !== depId))}
+          />
         </div>
         <div className="sf-modal-foot">
           <div />
@@ -1420,6 +1431,7 @@ export const CreateStoryModal: React.FC<{
                   thinkingLevel,
                   planningStrategy,
                   developmentStrategy,
+                  dependsOn: dependsOn.length > 0 ? dependsOn : undefined,
                   acceptanceCriteria: criteriaText
                     .split(/\r?\n/)
                     .map((l) => l.trim())

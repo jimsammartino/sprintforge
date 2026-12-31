@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { formatUnmetDependencyItem, getUnmetDependencies } from './dependencies.js';
 import {
   getDiffSummary,
   inspectGit,
@@ -162,7 +163,8 @@ function summarizeStory(
   story: Story,
   strategy?: GitStrategy,
   resolvedModel?: ResolvedStoryModelConfig,
-  resolvedStrategies?: ResolvedStoryPipelineStrategies
+  resolvedStrategies?: ResolvedStoryPipelineStrategies,
+  allStories?: ReadonlyArray<Story>
 ): string {
   const acLines =
     story.acceptanceCriteria.length > 0
@@ -176,6 +178,25 @@ function summarizeStory(
           .map((a) => `  - (${a.id}) ${a.name}${a.kind ? ` [${a.kind}]` : ''}: ${a.filePath}`)
           .join('\n')}`
       : '';
+  let dependsOnLine = '';
+  let unmetDepsLine = '';
+  if (story.dependsOn.length > 0) {
+    if (allStories) {
+      const byId = new Map(allStories.map((s) => [s.id, s]));
+      dependsOnLine = `Depends On: ${story.dependsOn
+        .map((depId) => {
+          const dep = byId.get(depId);
+          return dep ? `${dep.id} (${dep.status})` : `${depId} (missing)`;
+        })
+        .join(', ')}`;
+      const unmet = getUnmetDependencies(story, allStories);
+      if (unmet.length > 0) {
+        unmetDepsLine = `Unmet Dependencies: ${unmet.map(formatUnmetDependencyItem).join('; ')}`;
+      }
+    } else {
+      dependsOnLine = `Depends On: ${story.dependsOn.join(', ')}`;
+    }
+  }
   const modelText = `${formatModelLabel(story.model)}${
     story.model === 'repo_default' && resolvedModel
       ? ` (effective: ${formatModelLabel(resolvedModel.effectiveModel)})`
@@ -199,6 +220,8 @@ function summarizeStory(
   return [
     `${story.id}: ${story.title}`,
     `Status: ${story.status}${story.pipelineStage ? ` | Pipeline: ${story.pipelineStage}` : ''} | Priority: ${story.priority}${story.points !== undefined ? ` | Points: ${story.points}` : ''}${story.epicId ? ` | Epic: ${story.epicId}` : ''}${story.sprintId ? ` | Sprint: ${story.sprintId}` : ''}`,
+    dependsOnLine,
+    unmetDepsLine,
     `Model: ${modelText} | Thinking: ${thinkingText}`,
     resolvedModel?.subagentModel ? `Effective Subagent Model: ${resolvedModel.subagentModel}` : '',
     `Planning Strategy: ${planningText} | Development Strategy: ${developmentText}`,
@@ -761,7 +784,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     'create_story',
     {
       title: 'Create user story',
-      description: 'Create a new User Story stored as .backlog/stories/STORY-xxx.md with testable acceptance criteria.',
+      description:
+        'Create a new User Story stored as .backlog/stories/STORY-xxx.md with testable acceptance criteria and optional Depends On User Story IDs.',
       inputSchema: {
         workspacePath: z.string().optional(),
         title: z.string().min(1),
@@ -776,6 +800,10 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         developmentStrategy: storyDevelopmentStrategySchema.optional().describe('Development Strategy when processing this story (repo_default, develop_build_verify_iterative, develop_build_verify_once, develop_build_only; default repo_default).'),
         points: z.number().int().min(0).max(100).optional(),
         labels: z.array(z.string()).optional(),
+        dependsOn: z
+          .array(z.string().min(1))
+          .optional()
+          .describe('IDs of User Stories that must be completed (status="done") before this story can be processed.'),
         acceptanceCriteria: z.array(criterionInputSchema).optional(),
         validationCommands: z.array(z.string()).optional(),
         artifacts: z.array(storyArtifactInputSchema).optional(),
@@ -789,7 +817,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         content: [
           {
             type: 'text',
-            text: `Created story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story), store.getEffectivePipelineStrategies(ws, story))}`,
+            text: `Created story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story), store.getEffectivePipelineStrategies(ws, story), board.stories)}`,
           },
         ],
         structuredContent: { story, board },
@@ -802,7 +830,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Update user story',
       description:
-        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, model, thinkingLevel, planningStrategy, developmentStrategy, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
+        'Update a User Story (status, pipelineStage, description, epic/sprint assignment, model, thinkingLevel, planningStrategy, developmentStrategy, dependsOn, acceptance criteria, validation commands, git info, release metadata, conversationId, or blockerReason).',
       inputSchema: {
         workspacePath: z.string().optional(),
         id: z.string().min(1),
@@ -819,6 +847,10 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         developmentStrategy: storyDevelopmentStrategySchema.optional().describe('Development Strategy when processing this story (repo_default, develop_build_verify_iterative, develop_build_verify_once, develop_build_only).'),
         points: z.number().int().min(0).max(100).nullable().optional(),
         labels: z.array(z.string()).optional(),
+        dependsOn: z
+          .array(z.string().min(1))
+          .optional()
+          .describe('IDs of User Stories that must be completed (status="done") before this story can be processed.'),
         acceptanceCriteria: z.array(criterionInputSchema).optional(),
         validationCommands: z.array(z.string()).optional(),
         artifacts: z.array(storyArtifactInputSchema).optional(),
@@ -841,7 +873,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
         content: [
           {
             type: 'text',
-            text: `Updated story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story), store.getEffectivePipelineStrategies(ws, story))}`,
+            text: `Updated story:\n${summarizeStory(story, store.getEffectiveGitStrategy(ws, story), store.getEffectiveModelConfig(ws, story), store.getEffectivePipelineStrategies(ws, story), board.stories)}`,
           },
         ],
         structuredContent: { story, board },
@@ -1048,7 +1080,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     'get_next_queued_story',
     {
       title: 'Get next queued story',
-      description: 'Inspect (and optionally claim by moving to in_progress) the next story at the front of the execution queue.',
+      description:
+        'Inspect (and optionally claim by moving to in_progress) the next runnable story in the execution queue, automatically skipping stories with incomplete Depends On dependencies.',
       inputSchema: {
         workspacePath: z.string().optional(),
         sprintId: z.string().optional().describe('Optional filter to restrict to a specific sprint.'),
@@ -1059,15 +1092,46 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     },
     async (args) => {
       const ws = requireWorkspace(args.workspacePath);
-      const queue = store.getQueue(ws).filter((s) => (!args.sprintId ? true : s.sprintId === args.sprintId));
-      if (queue.length === 0) {
+      const { story: runnable, skipped, totalQueued } = store.getNextRunnableQueuedStory(ws, args.sprintId);
+      if (totalQueued === 0) {
         const board = store.getBoardState(ws);
         return {
           content: [{ type: 'text', text: 'Execution queue is empty.' }],
-          structuredContent: { story: null, remainingCount: 0, board },
+          structuredContent: { story: null, remainingCount: 0, blockedByDependencies: [], board },
         };
       }
-      let next = queue[0];
+
+      const skippedFormatted = skipped.map(({ story: s, unmet }) => ({
+        storyId: s.id,
+        title: s.title,
+        unmet,
+      }));
+
+      if (!runnable) {
+        const board = store.getBoardState(ws);
+        const blockedSummary = skipped
+          .map(
+            ({ story: s, unmet }) =>
+              `- ${s.id} ("${s.title}"): waiting on ${unmet.map(formatUnmetDependencyItem).join('; ')}`
+          )
+          .join('\n');
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `All ${totalQueued} queued stor${totalQueued === 1 ? 'y is' : 'ies are'} blocked by unmet Depends On dependencies:\n${blockedSummary}`,
+            },
+          ],
+          structuredContent: {
+            story: null,
+            remainingCount: totalQueued,
+            blockedByDependencies: skippedFormatted,
+            board,
+          },
+        };
+      }
+
+      let next = runnable;
       if (args.claim) {
         next = store.updateStory(ws, next.id, {
           status: 'in_progress',
@@ -1080,11 +1144,20 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
       const effectiveModelConfig = store.getEffectiveModelConfig(ws, next);
       const effectivePipelineStrategies = store.getEffectivePipelineStrategies(ws, next);
       const board = store.getBoardState(ws);
+      const skippedNotice =
+        skipped.length > 0
+          ? `\n\nSkipped ${skipped.length} queued stor${skipped.length === 1 ? 'y' : 'ies'} with unmet dependencies:\n${skipped
+              .map(
+                ({ story: s, unmet }) =>
+                  `- ${s.id} ("${s.title}"): waiting on ${unmet.map(formatUnmetDependencyItem).join('; ')}`
+              )
+              .join('\n')}`
+          : '';
       return {
         content: [
           {
             type: 'text',
-            text: `${args.claim ? 'Claimed next queued story' : 'Next queued story'}:\n${summarizeStory(next, strategy, effectiveModelConfig, effectivePipelineStrategies)}`,
+            text: `${args.claim ? 'Claimed next queued story' : 'Next queued story'}:\n${summarizeStory(next, strategy, effectiveModelConfig, effectivePipelineStrategies, board.stories)}${skippedNotice}`,
           },
         ],
         structuredContent: {
@@ -1092,7 +1165,8 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
           effectiveGitStrategy: strategy,
           effectiveModelConfig,
           effectivePipelineStrategies,
-          remainingCount: Math.max(0, queue.length - (args.claim ? 1 : 0)),
+          skippedBlockedStories: skippedFormatted,
+          remainingCount: Math.max(0, totalQueued - (args.claim ? 1 : 0)),
           board,
         },
       };
@@ -1106,7 +1180,7 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     {
       title: 'Prepare story Git feature branch/worktree',
       description:
-        'Create and prepare a named Git feature branch (story/<id>-<slug>) for a story (checked out directly or in a git worktree). Defaults to requiring a feature branch so queued stories always execute on their own branch.',
+        'Create and prepare a named Git feature branch (story/<id>-<slug>) for a story (checked out directly or in a git worktree). Defaults to requiring a feature branch so queued stories always execute on their own branch. Refuses if any Depends On User Story is not done.',
       inputSchema: {
         workspacePath: z.string().optional(),
         storyId: z.string().min(1),
@@ -1120,6 +1194,19 @@ export function createSprintForgeServer(options: SprintForgeServerOptions): {
     async (args) => {
       const ws = requireWorkspace(args.workspacePath);
       const story = store.getStory(ws, args.storyId);
+      const depCheck = store.checkStoryDependencies(ws, story.id);
+      if (!depCheck.ok) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `ERROR: ${depCheck.message}` }],
+          structuredContent: {
+            gitResult: { ok: false, message: depCheck.message },
+            unmetDependencies: depCheck.unmet,
+            story,
+            board: store.getBoardState(ws),
+          },
+        };
+      }
       const cfg = store.readConfig(ws);
       let strategy = args.strategyOverride ?? store.getEffectiveGitStrategy(ws, story);
       if (args.requireFeatureBranch !== false && strategy === 'current_branch') {

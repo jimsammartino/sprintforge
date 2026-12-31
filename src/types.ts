@@ -145,6 +145,12 @@ export interface Sprint {
   filePath?: string;
 }
 
+export interface UnmetDependency {
+  id: string;
+  title?: string;
+  status: StoryStatus | 'missing';
+}
+
 export interface Story {
   id: string;
   title: string;
@@ -161,6 +167,7 @@ export interface Story {
   points?: number;
   queueOrder?: number;
   labels: string[];
+  dependsOn: string[];
   acceptanceCriteria: AcceptanceCriterion[];
   validationCommands: string[];
   artifacts: StoryArtifact[];

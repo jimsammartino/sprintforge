@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
 import type { McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
+import {
+  formatUnmetDependenciesMessage,
+  formatUnmetDependencyItem,
+  getUnmetDependencies,
+} from '../../src/dependencies';
 import { resolveStoryModelConfig, formatModelLabel, formatThinkingLabel } from '../../src/models';
 import {
   formatDevelopmentStrategyLabel,
@@ -10,7 +15,17 @@ import {
   formatPlanningStrategyShortLabel,
   resolveStoryPipelineStrategies,
 } from '../../src/strategies';
-import type { BoardState, Epic, ExecutionRun, GitStrategy, ProjectConfig, Sprint, Story, StoryStatus } from '../../src/types';
+import type {
+  BoardState,
+  Epic,
+  ExecutionRun,
+  GitStrategy,
+  ProjectConfig,
+  Sprint,
+  Story,
+  StoryStatus,
+  UnmetDependency,
+} from '../../src/types';
 import {
   CreateEpicModal,
   CreateSprintModal,
@@ -36,6 +51,12 @@ import {
 } from './prompts';
 
 type ViewTab = 'board' | 'epics' | 'queue' | 'runs';
+
+interface PersistentAlert {
+  title: string;
+  message: string;
+  details: string[];
+}
 
 const BOARD_COLUMNS: Array<{ status: StoryStatus; label: string }> = [
   { status: 'draft', label: 'Draft' },
@@ -131,6 +152,7 @@ export const AppView: React.FC = () => {
   const [expandedRun, setExpandedRun] = useState<ExecutionRun | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [persistentAlert, setPersistentAlert] = useState<PersistentAlert | null>(null);
   const [modal, setModal] = useState<null | 'workspace' | 'repos' | 'repos_add' | 'settings' | 'epic' | 'sprint' | 'story'>(null);
   const lastWorkspaceRef = useRef<string | undefined>(undefined);
   const epicFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -143,11 +165,23 @@ export const AppView: React.FC = () => {
     setEditingEpicId(null);
     setGenerateStoriesEpicId(null);
     setExpandedRun(null);
+    setPersistentAlert(null);
   }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
+
+  const showDependencyBlockedAlert = useCallback(
+    (story: Pick<Story, 'id' | 'title'>, unmet: UnmetDependency[]) => {
+      setPersistentAlert({
+        title: `Cannot Process ${story.id} — Unmet Dependencies`,
+        message: formatUnmetDependenciesMessage(story, unmet),
+        details: unmet.map(formatUnmetDependencyItem),
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -179,6 +213,7 @@ export const AppView: React.FC = () => {
             setEditingEpicId(null);
             setGenerateStoriesEpicId(null);
             setExpandedRun(null);
+            setPersistentAlert(null);
           } else {
             if (sc.selectedStoryId) setSelectedStoryId(sc.selectedStoryId);
             if (sc.selectedEpicId) setFilterEpicId(sc.selectedEpicId);
@@ -217,11 +252,6 @@ export const AppView: React.FC = () => {
       setBusy(true);
       try {
         const res = await app.callServerTool({ name, arguments: args });
-        if (res.isError) {
-          const text = res.content?.find((c) => c.type === 'text');
-          showToast(`Error: ${text && 'text' in text ? text.text : 'Tool failed'}`);
-          return null;
-        }
         const sc = (res.structuredContent ?? {}) as Record<string, unknown>;
         if (sc.board) {
           const nextBoard = sc.board as BoardState;
@@ -233,6 +263,20 @@ export const AppView: React.FC = () => {
           lastWorkspaceRef.current = nextBoard.workspacePath;
           setBoard(nextBoard);
         }
+        if (res.isError) {
+          if (Array.isArray(sc.unmetDependencies) && sc.unmetDependencies.length > 0) {
+            const unmet = sc.unmetDependencies as UnmetDependency[];
+            const blockedStory = sc.story as Pick<Story, 'id' | 'title'> | undefined;
+            showDependencyBlockedAlert(
+              blockedStory ?? { id: 'Story', title: 'Blocked Story' },
+              unmet
+            );
+          } else {
+            const text = res.content?.find((c) => c.type === 'text');
+            showToast(`Error: ${text && 'text' in text ? text.text : 'Tool failed'}`);
+          }
+          return null;
+        }
         return sc as T;
       } catch (err) {
         showToast(`Tool error: ${err instanceof Error ? err.message : String(err)}`);
@@ -241,7 +285,7 @@ export const AppView: React.FC = () => {
         setBusy(false);
       }
     },
-    [app, showToast, resetRepoScopedUi]
+    [app, showToast, showDependencyBlockedAlert, resetRepoScopedUi]
   );
 
   const handleSelectRepo = useCallback(
@@ -363,6 +407,7 @@ export const AppView: React.FC = () => {
         `Status: ${story.status} | Priority: ${story.priority}`,
         `Model: ${modelSummary} | Thinking Level: ${thinkingSummary}${resolved.subagentModel ? ` | Subagent Model: ${resolved.subagentModel}` : ''}`,
         `Planning Strategy: ${planningSummary} | Development Strategy: ${developmentSummary}`,
+        story.dependsOn && story.dependsOn.length > 0 ? `Depends On: ${story.dependsOn.join(', ')}` : '',
         story.description ? `Description:\n${story.description}` : '',
         story.artifacts && story.artifacts.length > 0
           ? `Attached Artifacts:\n${story.artifacts.map((a) => `- [${a.id}] ${a.name}: ${a.filePath}`).join('\n')}`
@@ -400,6 +445,11 @@ export const AppView: React.FC = () => {
   const handleExecuteStory = useCallback(
     async (story: Story, mode: 'current_chat' | 'background_chat') => {
       if (!board) return;
+      const unmet = getUnmetDependencies(story, board.stories);
+      if (unmet.length > 0) {
+        showDependencyBlockedAlert(story, unmet);
+        return;
+      }
       const strategy = effectiveGitStrategy(story);
       const prompt = buildExecuteStoryPrompt(board, story, strategy, mode);
       const convId = await dispatchMessage(prompt, mode === 'background_chat' ? 'new' : 'current');
@@ -412,8 +462,28 @@ export const AppView: React.FC = () => {
         ...(convId ? { conversationId: convId } : {}),
       });
     },
-    [board, effectiveGitStrategy, dispatchMessage, callTool]
+    [board, effectiveGitStrategy, dispatchMessage, callTool, showDependencyBlockedAlert]
   );
+
+  const handleRunQueue = useCallback(async () => {
+    if (!board || board.queue.length === 0) return;
+    const runnable = board.queue.filter((s) => getUnmetDependencies(s, board.stories).length === 0);
+    if (runnable.length === 0) {
+      const details = board.queue.map((s) => {
+        const unmet = getUnmetDependencies(s, board.stories);
+        return `${s.id} ("${s.title}") → waiting on ${unmet.map(formatUnmetDependencyItem).join('; ')}`;
+      });
+      setPersistentAlert({
+        title: 'Cannot Process Queue — Unmet Dependencies',
+        message: `Cannot process execution queue: all ${board.queue.length} queued user stor${
+          board.queue.length === 1 ? 'y is' : 'ies are'
+        } blocked by incomplete Depends On user stories. Complete prerequisite user stories first.`,
+        details,
+      });
+      return;
+    }
+    await dispatchMessage(buildRunQueuePrompt(board), 'current');
+  }, [board, dispatchMessage]);
 
   const handleMoveQueue = useCallback(
     async (storyId: string, delta: -1 | 1) => {
@@ -706,6 +776,8 @@ export const AppView: React.FC = () => {
                           colStories.map((story) => {
                             const met = story.acceptanceCriteria.filter((c) => c.met).length;
                             const total = story.acceptanceCriteria.length;
+                            const depCount = story.dependsOn?.length ?? 0;
+                            const unmetDeps = depCount > 0 ? getUnmetDependencies(story, board.stories) : [];
                             const mBadge = storyModelBadge(story, board.config);
                             const tBadge = storyThinkingBadge(story, board.config);
                             const pBadge = storyPlanningBadge(story, board.config);
@@ -772,6 +844,18 @@ export const AppView: React.FC = () => {
                                   {total > 0 && (
                                     <span className={`sf-pill ${met === total ? 'success' : ''}`}>
                                       AC {met}/{total}
+                                    </span>
+                                  )}
+                                  {depCount > 0 && (
+                                    <span
+                                      className={`sf-pill ${unmetDeps.length > 0 ? 'warning' : 'success'}`}
+                                      title={
+                                        unmetDeps.length > 0
+                                          ? `Unmet dependencies: ${unmetDeps.map(formatUnmetDependencyItem).join('; ')}`
+                                          : `All ${depCount} Depends On user stories completed`
+                                      }
+                                    >
+                                      ⛓ Deps {depCount - unmetDeps.length}/{depCount}
                                     </span>
                                   )}
                                   {(story.artifacts?.length ?? 0) > 0 && (
@@ -1124,7 +1208,7 @@ export const AppView: React.FC = () => {
                         <button
                           className="sf-btn sm"
                           disabled={busy}
-                          onClick={() => void dispatchMessage(buildRunQueuePrompt(board), 'current')}
+                          onClick={() => void handleRunQueue()}
                         >
                           ▶▶ Run Full Queue Sequentially
                         </button>
@@ -1144,6 +1228,8 @@ export const AppView: React.FC = () => {
                       const tBadge = storyThinkingBadge(story, board.config);
                       const pBadge = storyPlanningBadge(story, board.config);
                       const dBadge = storyDevelopmentBadge(story, board.config);
+                      const depCount = story.dependsOn?.length ?? 0;
+                      const unmetDeps = depCount > 0 ? getUnmetDependencies(story, board.stories) : [];
                       return (
                       <div key={story.id} className="sf-queue-item">
                         <div className="sf-row" style={{ flex: 1, minWidth: 220 }}>
@@ -1171,6 +1257,18 @@ export const AppView: React.FC = () => {
                               </span>
                               <span className="sf-pill info">Git: {effectiveGitStrategy(story)}</span>
                               {story.sprintId && <span className="sf-pill">{story.sprintId}</span>}
+                              {depCount > 0 && (
+                                <span
+                                  className={`sf-pill ${unmetDeps.length > 0 ? 'warning' : 'success'}`}
+                                  title={
+                                    unmetDeps.length > 0
+                                      ? `Unmet dependencies: ${unmetDeps.map(formatUnmetDependencyItem).join('; ')}`
+                                      : `All ${depCount} Depends On user stories completed`
+                                  }
+                                >
+                                  ⛓ Deps {depCount - unmetDeps.length}/{depCount}
+                                </span>
+                              )}
                               <span className="sf-pill">AC: {story.acceptanceCriteria.length}</span>
                             </div>
                           </div>
@@ -1367,15 +1465,21 @@ export const AppView: React.FC = () => {
       {/* Story Detail Drawer */}
       {selectedStory && (
         <StoryDrawer
+          key={`${board.workspacePath ?? ''}:${selectedStory.id}`}
           board={board}
           story={selectedStory}
           canMessage={canMessage}
           canUpdateContext={canUpdateContext}
           busy={busy}
           onClose={() => setSelectedStoryId(null)}
+          onSelectStory={(storyId) => setSelectedStoryId(storyId)}
           onSave={async (patch) => {
-            await callTool('update_story', { workspacePath: board.workspacePath, ...patch });
-            showToast(`Saved ${selectedStory.id}.`);
+            const res = await callTool('update_story', { workspacePath: board.workspacePath, ...patch });
+            if (res) {
+              showToast(`Saved ${selectedStory.id}.`);
+              return true;
+            }
+            return false;
           }}
           onDelete={async (id) => {
             await callTool('delete_story', { workspacePath: board.workspacePath, id });
@@ -1386,10 +1490,15 @@ export const AppView: React.FC = () => {
             await callTool('queue_story', { workspacePath: board.workspacePath, storyId: id });
             showToast(`Queued ${id}.`);
           }}
-          onPrepareGit={async (id, strategy) => {
+          onPrepareGit={async (story, strategy) => {
+            const unmet = getUnmetDependencies(story, board.stories);
+            if (unmet.length > 0) {
+              showDependencyBlockedAlert(story, unmet);
+              return;
+            }
             const res = await callTool<{ gitResult?: { ok: boolean; message: string } }>('prepare_story_git', {
               workspacePath: board.workspacePath,
-              storyId: id,
+              storyId: story.id,
               strategyOverride: strategy,
             });
             if (res?.gitResult) showToast(res.gitResult.message);
@@ -1571,6 +1680,7 @@ export const AppView: React.FC = () => {
         <CreateStoryModal
           epics={board.epics}
           sprints={board.sprints}
+          stories={board.stories}
           repoConfig={board.config}
           defaultEpicId={filterEpicId || undefined}
           defaultSprintId={filterSprintId || undefined}
@@ -1619,6 +1729,39 @@ export const AppView: React.FC = () => {
             setGenerateStoriesEpicId(null);
           }}
         />
+      )}
+
+      {persistentAlert && (
+        <div className="sf-alert-toast" role="alert" aria-live="assertive">
+          <div className="sf-alert-toast-head">
+            <strong className="sf-alert-toast-title">⛔ {persistentAlert.title}</strong>
+            <button
+              type="button"
+              className="sf-btn ghost sm"
+              aria-label="Dismiss alert"
+              onClick={() => setPersistentAlert(null)}
+            >
+              ✕
+            </button>
+          </div>
+          <div className="sf-alert-toast-body">{persistentAlert.message}</div>
+          {persistentAlert.details.length > 0 && (
+            <ul className="sf-alert-toast-list">
+              {persistentAlert.details.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+          )}
+          <div className="sf-alert-toast-foot">
+            <button
+              type="button"
+              className="sf-btn danger sm"
+              onClick={() => setPersistentAlert(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
       )}
 
       {toast && <div className="sf-toast">{toast}</div>}

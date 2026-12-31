@@ -3,39 +3,63 @@ id: STORY-004
 title: Allow users to build a list of Depends On User Stories in the User Story UI
 epicId: EPIC-001
 sprintId: SPRINT-001
-status: queued
-pipelineStage: idle
+status: validating
+pipelineStage: releasing
 priority: medium
 model: repo_default
 thinkingLevel: repo_default
 planningStrategy: repo_default
 developmentStrategy: repo_default
-queueOrder: 1
 labels: []
 acceptanceCriteria:
   - id: AC-1
     text: The UI for editing a User Story has a Depends On User Stories list.
-    met: false
+    met: true
+    evidence: >-
+      ui/src/components/StoryDrawer.tsx renders DependsOnSection displaying the Depends On User Stories list with ID,
+      clickable title, status badge, and empty state; also included in CreateStoryModal (ui/src/components/Modals.tsx).
   - id: AC-2
     text: The Depends On User Stories list allows users to add and remove User Stories to and from the list.
-    met: false
+    met: true
+    evidence: >-
+      ui/src/components/DependsOnSection.tsx provides + Add button above the list and Remove button per item; persisted
+      to YAML frontmatter via buildSavePatch, src/store.ts, and src/server.ts.
   - id: AC-3
     text: >-
       The Depends On User Story Add UI allows users to type part of a User Story name and the UI shows suggested User
       Stories from which to choose that match that partial name or description.
-    met: false
+    met: true
+    evidence: >-
+      ui/src/components/DependsOnSection.tsx paired with src/dependencies.ts (filterDependencyCandidates) provides
+      inline typeahead search matching story title/name, description, and ID (excluding self, duplicates, and cycles)
+      with 1-click selection.
   - id: AC-4
     text: >-
       Attempting to process a User Story that has one or more Depends On User Stories defined either fails to process if
       the depended on user stories are not successfully completed and a Toast-like alert appears in the UI and remains
       until cleared.
-    met: false
+    met: true
+    evidence: >-
+      UI processing gates in App.tsx (handleExecuteStory, handleRunQueue, onPrepareGit, callTool unmetDependencies
+      interception) & StoryDrawer.tsx (gatedStory), persistent dismissible toast-like alert (.sf-alert-toast, no
+      setTimeout), and backend gates in src/store.ts & src/server.ts (prepare_story_git, get_next_queued_story),
+      verified by E2E tests.
   - id: AC-5
     text: Retrofit the Depends On User Stories functionality into the generative features such as those added in STORY-003.
-    met: false
+    met: true
+    evidence: >-
+      ui/src/prompts.ts (buildGenerateEpicStoriesPrompt mapping order/titles/IDs to dependsOn in create_story, plus
+      Plan/Sprint/Refine/Artifact/Validate/Execute/Queue prompts), plugin/agents/epic-story-generator.md,
+      plugin/skills/sprintforge-plan/SKILL.md, plugin/skills/sprintforge-execute/SKILL.md, and plugin/rules/AGENTS.md.
 validationCommands: []
+planFilePath: C:\Users\jimsa\source\repos\Antigravity\sprintforge\.backlog\plans\STORY-004-plan.md
+gitBranch: story/story-004-allow-users-to-build-a-list-of-depends-on-
+executionMode: current_chat
+conversationId: c5ce4337-2412-4e9a-99d1-07d6abad28b4
+lastRunId: RUN-031
+lastValidationStatus: passed
 createdAt: '2026-12-31T03:55:41.528Z'
-updatedAt: '2026-12-31T04:15:57.160Z'
+updatedAt: '2026-12-31T04:44:46.169Z'
 ---
 
 Allow users to build a list of Depends On User Stories in the User Story UI. The user can click an Add button above the list to add a User Story on which the current User Story depends. The user can click a Remove button to remove a Depends On User Story from the list. A User Story cannot be processed without its Depends On User Stories first having been successfully completed.

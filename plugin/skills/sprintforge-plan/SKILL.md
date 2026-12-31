@@ -46,6 +46,9 @@ queued, testable User Stories stored in `.backlog/`.
   - Write a concrete description with scope boundaries (what is in and out).
   - Always include **objective, testable `acceptanceCriteria`** (each item
     should be verifiable from code, tests, or behavior).
+  - Set `dependsOn` (`["STORY-xxx", ...]`) on `create_story` / `update_story`
+    whenever a User Story requires prerequisite User Stories to be completed
+    (`status: "done"`) before it can be processed.
   - Add story-specific `validationCommands` if the story needs checks beyond
     the project's default `buildCommand` / `testCommand`.
   - Attach reference artifacts (wireframes, process diagrams, specifications,
@@ -109,15 +112,20 @@ Wait for `epic-story-generator` to:
 
 ### Step 3: Create Stories Sequentially in Dependency Order
 
-Iterate through the returned stories **in exact dependency/execution order**
-and call `create_story` for each story with:
+Iterate through the returned stories **in exact dependency/execution order**,
+tracking each returned `STORY-xxx` ID (keyed by both `order` and exact `title`)
+after every `create_story` call. Before creating each subsequent story, resolve
+its `dependsOn` references (`"order:<N>"`, exact prior story `title`, or
+existing `STORY-xxx` ID) into concrete `STORY-xxx` IDs and call `create_story`
+with:
 - `workspacePath`
 - `epicId`: target Epic ID
 - `sprintId`: target Sprint ID (when selected)
 - `status`: chosen `initialStatus` (`"draft"` or `"ready"`)
 - `priority`, `title`, `description` (with scope boundaries & dependency
-  notes), `labels`, `acceptanceCriteria` (objective, testable), and optional
-  `points` / `validationCommands`.
+  notes), `labels`, `dependsOn` (resolved `STORY-xxx` IDs),
+  `acceptanceCriteria` (objective, testable), and optional `points` /
+  `validationCommands`.
 
 ### Step 4: Refresh Board & Stop (Never Auto-Execute)
 
